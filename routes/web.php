@@ -38,10 +38,10 @@ use Illuminate\Support\Str;
 |--------------------------------------------------------------------------
 */
 
-// Landing Page with Login & Registration Options
-Route::get('/', [WebAuthController::class, 'landing'])->name('landing');
-Route::get('/login', [WebAuthController::class, 'landing'])->name('login');
-Route::post('/login', [WebAuthController::class, 'login'])->middleware('throttle:10,1')->name('login.post');
+// Provider & Admin portal landing with sign-in (the site root belongs to the customer portal)
+Route::get('/partners', [WebAuthController::class, 'landing'])->name('landing');
+Route::get('/partners/login', [WebAuthController::class, 'landing'])->name('login');
+Route::post('/partners/login', [WebAuthController::class, 'login'])->middleware('throttle:10,1')->name('login.post');
 Route::post('/logout', [WebAuthController::class, 'logout'])->name('logout');
 
 // Public Provider Self-Registration
@@ -233,3 +233,6 @@ Route::middleware(['auth', EnsureUserIsProvider::class, EnsureProviderIsOnboarde
     Route::get('/support', [ProviderSupportController::class, 'index'])->name('support.index');
     Route::get('/support/{id}', [ProviderSupportController::class, 'show'])->name('support.show');
 });
+
+// Customer web portal
+require __DIR__.'/customer.php';

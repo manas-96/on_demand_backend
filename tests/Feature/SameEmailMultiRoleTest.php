@@ -150,7 +150,7 @@ class SameEmailMultiRoleTest extends TestCase
     {
         [, $provider] = $this->accounts();
 
-        $this->post('/login', ['email' => self::EMAIL, 'password' => 'provider-pass'])->assertRedirect('/provider');
+        $this->post('/partners/login', ['email' => self::EMAIL, 'password' => 'provider-pass'])->assertRedirect('/provider');
         $this->assertAuthenticatedAs($provider);
     }
 
@@ -158,7 +158,7 @@ class SameEmailMultiRoleTest extends TestCase
     {
         $this->accounts();
 
-        $this->post('/login', ['email' => self::EMAIL, 'password' => 'customer-pass'])
+        $this->post('/partners/login', ['email' => self::EMAIL, 'password' => 'customer-pass'])
             ->assertSessionHasErrors(['email' => 'This web panel is for providers and admins. Please sign in with the Grab A Hand mobile app.']);
         $this->assertGuest();
     }
@@ -168,7 +168,7 @@ class SameEmailMultiRoleTest extends TestCase
         $admin = User::factory()->create(['email' => self::EMAIL, 'role' => UserRole::Admin, 'password' => Hash::make('same-pass')]);
         User::factory()->create(['email' => self::EMAIL, 'role' => UserRole::Provider, 'password' => Hash::make('same-pass')]);
 
-        $this->post('/login', ['email' => self::EMAIL, 'password' => 'same-pass'])->assertRedirect('/admin');
+        $this->post('/partners/login', ['email' => self::EMAIL, 'password' => 'same-pass'])->assertRedirect('/admin');
         $this->assertAuthenticatedAs($admin);
     }
 
