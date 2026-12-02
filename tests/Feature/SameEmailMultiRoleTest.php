@@ -154,12 +154,12 @@ class SameEmailMultiRoleTest extends TestCase
         $this->assertAuthenticatedAs($provider);
     }
 
-    public function test_web_login_with_only_the_customer_password_points_to_the_app(): void
+    public function test_partner_login_with_only_the_customer_password_points_to_the_customer_login(): void
     {
         $this->accounts();
 
         $this->post('/partners/login', ['email' => self::EMAIL, 'password' => 'customer-pass'])
-            ->assertSessionHasErrors(['email' => 'This web panel is for providers and admins. Please sign in with the Grab A Hand mobile app.']);
+            ->assertSessionHasErrors(['email' => 'This sign-in is for providers and admins. Customers log in on the customer login page.']);
         $this->assertGuest();
     }
 

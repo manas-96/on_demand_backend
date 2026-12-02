@@ -55,7 +55,7 @@ class CreateServiceRequestForm extends FormRequest
             'preferred_start_time' => ['nullable', 'date_format:H:i'],
             'preferred_end_time' => ['nullable', 'date_format:H:i'],
             'priority' => ['nullable', 'string', 'in:low,normal,high,urgent'],
-            'timezone' => ['nullable', 'string', 'timezone:all'],
+            'timezone' => ['nullable', 'string', 'timezone:all_with_bc'],
             'photos' => ['nullable', 'array', 'max:10'],
             'photos.*' => ['nullable'],
         ];

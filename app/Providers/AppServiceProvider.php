@@ -11,6 +11,7 @@ use App\Models\ServiceRequest;
 use App\Models\User;
 use App\Observers\RequestPhotoObserver;
 use App\Services\BusinessTime;
+use App\Services\CustomerAccountSummary;
 use App\Services\Payment\FakePaymentGateway;
 use App\Services\Payment\StripeGateway;
 use Illuminate\Support\Carbon;
@@ -68,6 +69,11 @@ class AppServiceProvider extends ServiceProvider
             });
 
             $view->with('sidebarCounts', $sidebarCounts);
+        });
+
+        // Every customer portal page gets the signed-in customer (null for guests and other roles).
+        View::composer('customer.*', function ($view) {
+            $view->with('customer', CustomerAccountSummary::for(auth()->user()));
         });
     }
 }

@@ -7,10 +7,14 @@ use App\Models\ProviderJobRequest;
 use App\Models\ProviderProfile;
 use App\Models\ServiceCategory;
 use App\Models\ServiceRequest;
+use App\Models\User;
 use App\Services\EmailNotificationService;
 use App\Services\PushNotificationService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+use function Illuminate\Support\defer;
 
 class ProviderMatchingService
 {
@@ -159,6 +163,21 @@ class ProviderMatchingService
         }
 
         if ($providers->isNotEmpty()) {
+            // Sent after the response, so the customer's payment page never waits on mail or FCM.
+            defer(fn () => $this->notifyInvitedProviders($serviceRequest, $providers));
+        }
+
+        return $createdInvitations;
+    }
+
+    /**
+     * Email and push the providers who were just invited to a request.
+     *
+     * @param  Collection<int, User>  $providers
+     */
+    private function notifyInvitedProviders(ServiceRequest $serviceRequest, Collection $providers): void
+    {
+        try {
             app(EmailNotificationService::class)->sendRequestCreatedToProviders($serviceRequest, $providers);
 
             app(PushNotificationService::class)->sendToUsers(
@@ -173,8 +192,11 @@ class ProviderMatchingService
                 ],
                 eventId: $serviceRequest->request_number.'_new_request_'.now()->timestamp
             );
+        } catch (\Throwable $e) {
+            Log::error('Failed to notify invited providers', [
+                'service_request_id' => $serviceRequest->id,
+                'error' => $e->getMessage(),
+            ]);
         }
-
-        return $createdInvitations;
     }
 }

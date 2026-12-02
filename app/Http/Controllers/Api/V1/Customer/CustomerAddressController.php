@@ -5,11 +5,14 @@ namespace App\Http\Controllers\Api\V1\Customer;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\CustomerAddressResource;
 use App\Models\CustomerAddress;
+use App\Services\CustomerAddressBook;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CustomerAddressController extends Controller
 {
+    public function __construct(private CustomerAddressBook $addressBook) {}
+
     /**
      * Display a listing of customer's saved addresses.
      */
@@ -45,43 +48,7 @@ class CustomerAddressController extends Controller
             'is_default' => ['nullable', 'boolean'],
         ]);
 
-        $userId = $request->user()->id;
-        $isDefault = $validated['is_default'] ?? false;
-
-        // If this is the user's first address, make it default automatically
-        $existingCount = CustomerAddress::where('user_id', $userId)->count();
-        if ($existingCount === 0) {
-            $isDefault = true;
-        }
-
-        if ($isDefault) {
-            CustomerAddress::where('user_id', $userId)->update(['is_default' => false]);
-        }
-
-        $addressLine = $validated['address_line'] ?? null;
-        if (empty($addressLine)) {
-            $parts = array_filter([
-                $validated['house_no'] ?? null,
-                $validated['street_address'] ?? null,
-                $validated['city'] ?? null,
-                $validated['pincode'] ?? null,
-            ]);
-            $addressLine = ! empty($parts) ? implode(', ', $parts) : 'Default Address';
-        }
-
-        $address = CustomerAddress::create([
-            'user_id' => $userId,
-            'label' => $validated['label'] ?? 'Home',
-            'house_no' => $validated['house_no'] ?? null,
-            'street_address' => $validated['street_address'] ?? null,
-            'city' => $validated['city'] ?? null,
-            'landmark' => $validated['landmark'] ?? null,
-            'pincode' => $validated['pincode'] ?? null,
-            'address_line' => $addressLine,
-            'latitude' => $validated['latitude'],
-            'longitude' => $validated['longitude'],
-            'is_default' => $isDefault,
-        ]);
+        $address = $this->addressBook->add($request->user(), $validated);
 
         return response()->json([
             'success' => true,
@@ -121,7 +88,7 @@ class CustomerAddressController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Address updated successfully.',
-            'data' => new CustomerAddressResource($address->fresh()),
+            'data' => new CustomerAddressResource($address),
         ]);
     }
 
@@ -130,18 +97,7 @@ class CustomerAddressController extends Controller
      */
     public function destroy(Request $request, int $id): JsonResponse
     {
-        $address = CustomerAddress::where('user_id', $request->user()->id)->findOrFail($id);
-        $wasDefault = $address->is_default;
-
-        $address->delete();
-
-        // If the deleted address was default, promote another address if available
-        if ($wasDefault) {
-            $nextAddress = CustomerAddress::where('user_id', $request->user()->id)->first();
-            if ($nextAddress) {
-                $nextAddress->update(['is_default' => true]);
-            }
-        }
+        $this->addressBook->remove(CustomerAddress::where('user_id', $request->user()->id)->findOrFail($id));
 
         return response()->json([
             'success' => true,
@@ -154,10 +110,7 @@ class CustomerAddressController extends Controller
      */
     public function setDefault(Request $request, int $id): JsonResponse
     {
-        $address = CustomerAddress::where('user_id', $request->user()->id)->findOrFail($id);
-
-        CustomerAddress::where('user_id', $request->user()->id)->update(['is_default' => false]);
-        $address->update(['is_default' => true]);
+        $address = $this->addressBook->makeDefault(CustomerAddress::where('user_id', $request->user()->id)->findOrFail($id));
 
         return response()->json([
             'success' => true,

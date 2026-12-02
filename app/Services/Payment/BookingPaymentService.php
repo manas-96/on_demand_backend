@@ -21,6 +21,8 @@ use Illuminate\Support\Facades\Log;
 use Stripe\PaymentIntent;
 use Throwable;
 
+use function Illuminate\Support\defer;
+
 /**
  * Two-phase customer payments, all amounts decided server-side:
  *  1. Deposit  — the category's minimum booking charge, paid when the request is created.
@@ -436,8 +438,11 @@ class BookingPaymentService
         try {
             $this->matchingService->dispatchInvitations($serviceRequest);
 
-            $serviceRequest->loadMissing(['customer', 'category']);
-            app(EmailNotificationService::class)->sendBookingCreatedToCustomer($serviceRequest);
+            // After the response, so paying never waits on the mail server.
+            defer(function () use ($serviceRequest): void {
+                $serviceRequest->loadMissing(['customer', 'category']);
+                app(EmailNotificationService::class)->sendBookingCreatedToCustomer($serviceRequest);
+            });
         } catch (Throwable $e) {
             Log::error('Failed to announce request after deposit payment', [
                 'service_request_id' => $serviceRequest->id,

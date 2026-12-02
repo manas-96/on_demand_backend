@@ -2,19 +2,25 @@
     <h1 class="text-[clamp(28px,3vw,34px)] font-extrabold tracking-[-0.03em]">Profile &amp; security</h1>
 
     <section class="card flex flex-wrap items-center gap-5 p-6">
-        <x-customer.avatar :initials="$customer['initials']" tone="blue" :size="84" />
-        <div class="flex flex-[1_1_220px] flex-col gap-1"><span class="text-xl font-extrabold">{{ $customer['name'] }}</span><span class="text-sm text-body">Customer since {{ $customer['member_since'] }} · {{ $customer['bookings_count'] }} bookings</span></div>
+        <x-customer.avatar :initials="$customer['initials']" :src="$customer['avatar_url']" tone="blue" :size="84" />
+        <div class="flex flex-[1_1_220px] flex-col gap-1">
+            <span class="text-xl font-extrabold">{{ $customer['name'] }}</span>
+            <span class="text-sm text-body">Customer since {{ $customer['member_since'] }} · {{ $customer['bookings_count'] }} {{ Str::plural('booking', $customer['bookings_count']) }}</span>
+            @error('avatar')<span class="text-[13px] font-semibold text-red-700">{{ $message }}</span>@enderror
+        </div>
         <div class="flex flex-wrap gap-2.5">
             <form method="POST" action="{{ route('customer.profile.avatar') }}" enctype="multipart/form-data" x-data>
                 @csrf
                 <label class="btn-outline min-h-11 px-4 text-sm has-focus-visible:outline-2 has-focus-visible:outline-brand"><x-customer.icon name="upload" :size="18" />Upload photo
-                    <input type="file" name="avatar" accept="image/*" class="sr-only" x-on:change="$el.form.submit()">
+                    <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp" class="sr-only" x-on:change="$el.form.submit()">
                 </label>
             </form>
-            <form method="POST" action="{{ route('customer.profile.avatar.destroy') }}">
-                @csrf @method('DELETE')
-                <button type="submit" class="min-h-11 cursor-pointer px-3 text-sm font-bold text-red-700 hover:underline">Remove</button>
-            </form>
+            @if ($customer['avatar_url'])
+                <form method="POST" action="{{ route('customer.profile.avatar.destroy') }}">
+                    @csrf @method('DELETE')
+                    <button type="submit" class="min-h-11 cursor-pointer px-3 text-sm font-bold text-red-700 hover:underline">Remove</button>
+                </form>
+            @endif
         </div>
     </section>
 

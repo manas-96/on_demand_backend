@@ -11,7 +11,7 @@
 @endphp
 <aside class="card flex w-full flex-col gap-1.5 p-4">
     <div class="mb-2 flex items-center gap-3 border-b border-line px-2 pb-4 pt-2">
-        <span class="grid size-[46px] flex-none place-items-center rounded-full bg-brand-tint font-extrabold text-brand-dark">{{ $customer['initials'] }}</span>
+        <x-customer.avatar :initials="$customer['initials']" :src="$customer['avatar_url'] ?? null" tone="blue" :size="46" />
         <div class="flex min-w-0 flex-col gap-0.5">
             <span class="font-bold">{{ $customer['name'] }}</span>
             <span class="truncate text-[13px] text-muted">{{ $customer['email'] }}</span>

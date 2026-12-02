@@ -30,7 +30,8 @@
         <x-customer.header :active="$active" :customer="$customer" />
     @endif
 
-    @if (session('status'))
+    {{-- Pages without the site header (sign-in screens) show the status inside their own card. --}}
+    @if ($header && session('status'))
         <div class="wrap pt-6">
             <div role="status" class="flex items-center gap-3 rounded-2xl border border-green-200 bg-green-50 px-4 py-3 text-sm font-semibold text-green-800">
                 <x-customer.icon name="check" :size="18" class="[stroke-width:2.6]" />

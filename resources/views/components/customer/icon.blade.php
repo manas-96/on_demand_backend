@@ -53,6 +53,11 @@
     $filled = [
         'star' => '<path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/>',
         'play' => '<path d="M8 5v14l11-7z"/>',
+        'chevron-left' => '<path d="m15 6-6 6 6 6"/>',
+        'grid' => '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+        'list' => '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
+        'bug' => '<rect x="8" y="7" width="8" height="13" rx="4"/><path d="M9.5 7.5a2.5 2.5 0 0 1 5 0M12 11v9M8 12H4M20 12h-4M8 16.5l-3.5 2M16 16.5l3.5 2M8 8.5 5 6M16 8.5 19 6"/>',
+        'trending' => '<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
     ];
     $isFilled = isset($filled[$name]);
     $body = $filled[$name] ?? $paths[$name] ?? $paths['clipboard'];

@@ -3,9 +3,7 @@
 @section('title', 'Job Request Details')
 
 @section('content')
-<!-- Firebase JS SDK (compat) -->
-<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+<x-firebase-sign-in />
 
 <div class="max-w-4xl mx-auto space-y-6">
     <!-- Header -->
@@ -716,7 +714,7 @@
                 fetchDirectionsRoute(techLatLng, destLatLng);
             }
 
-            document.addEventListener('DOMContentLoaded', function () {
+            document.addEventListener('DOMContentLoaded', async function () {
                 const techUserId = "{{ $assignment->technician_id }}";
 
                 function fetchBackendTechnicianLocation() {
@@ -731,6 +729,8 @@
                 }
 
                 fetchBackendTechnicianLocation();
+
+                await window.firebaseSignedIn;
 
                 const firebaseConfig = {
                     apiKey: "{{ config('services.firebase.api_key') }}",
@@ -1564,7 +1564,7 @@
                 }
             }
 
-            document.addEventListener('DOMContentLoaded', function() {
+            document.addEventListener('DOMContentLoaded', async function() {
                 initScrollTracking();
 
                 // Close chat modal on Escape key
@@ -1629,6 +1629,8 @@
                         }
                     });
                 }
+
+                await window.firebaseSignedIn;
 
                 const firebaseConfig = {
                     apiKey: "{{ config('services.firebase.api_key') }}",

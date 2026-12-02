@@ -17,6 +17,7 @@ use App\Http\Controllers\Admin\AdminSettingController;
 use App\Http\Controllers\Admin\AdminSupportController;
 use App\Http\Controllers\Admin\AdminTechnicianController;
 use App\Http\Controllers\Auth\ProviderRegistrationController;
+use App\Http\Controllers\FirebaseTokenController;
 use App\Http\Controllers\PrivacyPolicyController;
 use App\Http\Controllers\Provider\ProviderAccountController;
 use App\Http\Controllers\Provider\ProviderDashboardController;
@@ -43,6 +44,9 @@ Route::get('/partners', [WebAuthController::class, 'landing'])->name('landing');
 Route::get('/partners/login', [WebAuthController::class, 'landing'])->name('login');
 Route::post('/partners/login', [WebAuthController::class, 'login'])->middleware('throttle:10,1')->name('login.post');
 Route::post('/logout', [WebAuthController::class, 'logout'])->name('logout');
+
+// Firebase Authentication custom token for the signed-in web user (admin, provider or customer pages)
+Route::post('/firebase/token', FirebaseTokenController::class)->middleware(['auth', 'throttle:30,1'])->name('firebase.token');
 
 // Public Provider Self-Registration
 Route::get('/register/provider', [ProviderRegistrationController::class, 'showRegistrationForm'])->name('register.provider');

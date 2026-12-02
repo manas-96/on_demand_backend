@@ -42,7 +42,7 @@
                         @endif
                     </a>
                     <a href="{{ route('customer.profile.edit') }}" aria-label="Your account" class="flex min-h-11 items-center gap-2.5 rounded-full border border-line py-1 pl-1 pr-3 text-ink hover:bg-canvas">
-                        <span class="grid size-[34px] place-items-center rounded-full bg-brand-tint text-[13px] font-extrabold text-brand-dark">{{ $customer['initials'] }}</span>
+                        <x-customer.avatar :initials="$customer['initials']" :src="$customer['avatar_url'] ?? null" tone="blue" :size="34" />
                         <span class="text-sm font-semibold">{{ $customer['first_name'] }}</span>
                     </a>
                     <a href="{{ route('customer.services.index') }}" class="btn-cta min-h-11 px-[18px] text-[15px]">Book a service</a>
