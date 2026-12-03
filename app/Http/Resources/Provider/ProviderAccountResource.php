@@ -27,6 +27,7 @@ class ProviderAccountResource extends JsonResource
             'phone' => $this->phone,
             'avatar' => $this->avatar,
             'email_verified' => $this->hasVerifiedEmail(),
+            'does_jobs' => $this->hasSelfTechnicianProfile(),
             'company' => $profile ? [
                 'company_name' => $profile->company_name,
                 'business_registration' => $profile->business_registration,

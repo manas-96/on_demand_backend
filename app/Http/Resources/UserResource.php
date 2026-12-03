@@ -33,6 +33,7 @@ class UserResource extends JsonResource
                 'email_verified' => $this->hasVerifiedEmail(),
                 'is_approved' => (bool) $this->providerProfile?->is_approved,
                 'can_use_panel' => $this->hasVerifiedEmail() && (bool) $this->providerProfile?->is_approved,
+                'can_do_jobs' => $this->canWorkJobs(),
             ]),
         ];
     }

@@ -2,7 +2,11 @@
 
 namespace App\Services\Provider;
 
+use App\Enums\JobAssignmentStatus;
+use App\Enums\ServiceRequestStatus;
 use App\Enums\UserRole;
+use App\Exceptions\ProviderActionException;
+use App\Models\JobAssignment;
 use App\Models\TechnicianProfile;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -100,5 +104,73 @@ class ProviderTechnicians
         $technician->update(['is_active' => ! $technician->is_active]);
 
         return $technician;
+    }
+
+    /**
+     * The provider's own technician profile ("I also do jobs"), if switched on.
+     */
+    public function selfProfile(User $provider): ?TechnicianProfile
+    {
+        return TechnicianProfile::with('user')
+            ->where('user_id', $provider->id)
+            ->where('provider_id', $provider->id)
+            ->first();
+    }
+
+    /**
+     * Switch "I also do jobs" on: the provider becomes an approved technician of their own fleet, so they can
+     * be assigned and use the technician job API with their provider login. Switching back on restores the
+     * earlier profile (duty status and location history included).
+     */
+    public function enableSelf(User $provider): TechnicianProfile
+    {
+        $profile = TechnicianProfile::withTrashed()
+            ->where('user_id', $provider->id)
+            ->where('provider_id', $provider->id)
+            ->first();
+
+        if ($profile) {
+            if ($profile->trashed()) {
+                $profile->restore();
+                $profile->update(['is_active' => true, 'is_approved' => true]);
+            }
+
+            return $profile->load('user');
+        }
+
+        return TechnicianProfile::create([
+            'user_id' => $provider->id,
+            'provider_id' => $provider->id,
+            'provider_profile_id' => $provider->providerProfile?->id,
+            'is_active' => true,
+            'is_approved' => true,
+            'duty_status' => 'off_duty',
+        ])->load('user');
+    }
+
+    /**
+     * Switch "I also do jobs" off. Refused while the provider still has open jobs assigned to themselves.
+     *
+     * @throws ProviderActionException
+     */
+    public function disableSelf(User $provider): void
+    {
+        $profile = $this->selfProfile($provider);
+
+        if (! $profile) {
+            return;
+        }
+
+        $hasOpenJobs = JobAssignment::where('technician_id', $provider->id)
+            ->whereNotIn('status', [JobAssignmentStatus::Completed, JobAssignmentStatus::Declined])
+            ->whereHas('serviceRequest', fn (Builder $q) => $q->whereNotIn('status', [ServiceRequestStatus::Cancelled, ServiceRequestStatus::Completed]))
+            ->exists();
+
+        if ($hasOpenJobs) {
+            throw new ProviderActionException('Finish or reassign the jobs assigned to you before turning this off.');
+        }
+
+        $profile->update(['duty_status' => 'off_duty']);
+        $profile->delete();
     }
 }

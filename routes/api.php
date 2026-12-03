@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\V1\UserNotificationController;
 use App\Http\Controllers\PrivacyPolicyController;
 use App\Http\Controllers\SupportController;
 use App\Http\Middleware\EnsureProviderIsOnboarded;
+use App\Http\Middleware\EnsureUserCanWorkJobs;
 use App\Http\Middleware\EnsureUserIsProvider;
 use App\Models\SystemSetting;
 use Illuminate\Support\Facades\Route;
@@ -141,12 +142,15 @@ Route::prefix('v1')->group(function () {
             Route::get('/profile', [ProviderAccountController::class, 'show']);
             Route::put('/profile', [ProviderAccountController::class, 'update']);
             Route::put('/profile/password', [ProviderAccountController::class, 'updatePassword']);
+            Route::get('/self-technician', [ProviderAccountController::class, 'selfTechnician']);
+            Route::put('/self-technician', [ProviderAccountController::class, 'updateSelfTechnician']);
 
             Route::get('/support/bookings', [ProviderSupportController::class, 'bookings']);
         });
 
         // Technician APIs
-        Route::prefix('technician')->group(function () {
+        // Technician job API: technicians, and providers who also do jobs themselves.
+        Route::prefix('technician')->middleware(EnsureUserCanWorkJobs::class)->group(function () {
             Route::get('/duty-status', [TechnicianJobController::class, 'getDutyStatus']);
             Route::post('/duty-status', [TechnicianJobController::class, 'toggleDutyStatus']);
             Route::post('/location', [TechnicianJobController::class, 'updateLocation']);

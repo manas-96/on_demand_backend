@@ -387,7 +387,7 @@
                             <option value="">-- Choose Active Technician --</option>
                             @foreach($technicians as $tech)
                                 <option value="{{ $tech->user_id }}" {{ ($assignment->technician_id ?? null) == $tech->user_id ? 'selected' : '' }}>
-                                    {{ $tech->user->name ?? 'Technician' }} ({{ $tech->user->email ?? '' }})
+                                    {{ $tech->user_id === $tech->provider_id ? 'Me ('.($tech->user->name ?? 'You').')' : ($tech->user->name ?? 'Technician').' ('.($tech->user->email ?? '').')' }}
                                 </option>
                             @endforeach
                         </select>

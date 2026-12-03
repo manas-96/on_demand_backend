@@ -42,6 +42,7 @@ Welcome to the official RESTful API documentation for the On-Demand Service Plat
    - [GET /api/v1/provider/earnings](#get-apiv1providerearnings)
    - [Profile](#profile)
    - [GET /api/v1/provider/support/bookings](#get-apiv1providersupportbookings)
+   - ["I also do jobs" (self technician)](#i-also-do-jobs-self-technician)
 5. [Field Technician APIs](#5-field-technician-apis)
    - [GET /api/v1/technician/jobs](#get-apiv1technicianjobs)
    - [GET /api/v1/technician/jobs/{assignmentId}](#get-apiv1technicianjobsassignmentid)
@@ -154,13 +155,14 @@ Accept: application/json
   }
 }
 ```
-- **Provider accounts** also carry a `provider` block (absent for other roles). The app shows the provider screens only when `can_use_panel` is true; otherwise a "verify email" or "awaiting approval" screen:
+- **Provider accounts** also carry a `provider` block (absent for other roles). The app shows the provider screens only when `can_use_panel` is true; otherwise a "verify email" or "awaiting approval" screen. `can_do_jobs` is true when the provider has "I also do jobs" on, and the app then offers the technician (work-mode) screens with the same token:
 ```json
 "provider": {
   "company_name": "Acme Repairs",
   "email_verified": true,
   "is_approved": true,
-  "can_use_panel": true
+  "can_use_panel": true,
+  "can_do_jobs": false
 }
 ```
 
@@ -805,9 +807,9 @@ With no technician assigned: `"data": { "assigned": false }`.
 ---
 
 ### Technicians
-`id` is the technician **profile** id (used by toggle-status); `user_id` is what assign-technician takes.
+`id` is the technician **profile** id (used by toggle-status); `user_id` is what assign-technician takes. `is_self` marks the provider's own profile ("I also do jobs"); show it as "You".
 ```json
-{ "id": 4, "user_id": 15, "name": "Tom Tech", "email": "tom@example.com", "phone": "+15550001111", "qualification": "Plumber", "is_active": true, "is_approved": true, "duty_status": "off_duty", "last_location_at": null, "created_at": "…" }
+{ "id": 4, "user_id": 15, "is_self": false, "name": "Tom Tech", "email": "tom@example.com", "phone": "+15550001111", "qualification": "Plumber", "is_active": true, "is_approved": true, "duty_status": "off_duty", "last_location_at": null, "created_at": "…" }
 ```
 - **GET `/api/v1/provider/technicians`**: the provider's fleet, paginated; `search` filters by name, email or phone.
 - **POST `/api/v1/provider/technicians`**: add a technician login. Payload: `name` *(required)*, `email` *(required, unique among technicians)*, `phone` *(optional, unique among technicians)*, `password` *(required, min 8)*, `qualification` *(optional)*. Returns `201` with the technician.
@@ -840,13 +842,24 @@ With no technician assigned: `"data": { "assigned": false }`.
   "success": true,
   "message": "Provider profile retrieved.",
   "data": {
-    "id": 8, "name": "Ann Owner", "email": "ann@acme.test", "phone": "+15550002222", "avatar": null, "email_verified": true,
+    "id": 8, "name": "Ann Owner", "email": "ann@acme.test", "phone": "+15550002222", "avatar": null, "email_verified": true, "does_jobs": false,
     "company": { "company_name": "Acme Repairs", "business_registration": "REG-1", "address": "1 Main St", "service_radius_km": 25.0, "commission_percent": 10.0, "is_approved": true, "is_accepting_jobs": true }
   }
 }
 ```
 - **PUT `/api/v1/provider/profile`**: `name`, `email` *(unique among providers)*, `phone` *(optional)*, `company_name`, `business_registration` *(optional)*, `address`, `service_radius_km` *(1–500)*. Returns the profile.
 - **PUT `/api/v1/provider/profile/password`**: `current_password`, `password`, `password_confirmation`.
+
+---
+
+### "I also do jobs" (self technician)
+A provider who works jobs themselves switches this on. They then appear in their own fleet (`is_self: true`), can be assigned with `technician_id` = their own user id, and use every `/api/v1/technician/*` endpoint with their provider token. Quotes they submit for their own jobs are approved by them on creation.
+- **GET `/api/v1/provider/self-technician`**:
+```json
+{ "success": true, "message": "\"I also do jobs\" status retrieved.", "data": { "enabled": true, "technician": { "id": 7, "user_id": 8, "is_self": true, "…": "technician object" } } }
+```
+- **PUT `/api/v1/provider/self-technician`**: payload `enabled` *(boolean, required)*. Returns the same shape. Turning it back on restores the earlier profile.
+- **Errors**: `422` when switching off while jobs are still assigned to the provider (finish or reassign them first).
 
 ---
 
@@ -857,6 +870,8 @@ With no technician assigned: `"data": { "assigned": false }`.
 ---
 
 ## 5. Field Technician APIs
+
+Callable by technicians and by providers with "I also do jobs" on (see section 4). Others get `403` with `code: "cannot_work_jobs"`; a deactivated account gets `code: "account_deactivated"`.
 
 ### GET `/api/v1/technician/jobs`
 - **Scenario**: Field technician retrieves a paginated list of jobs assigned to them.

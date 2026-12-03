@@ -228,6 +228,7 @@ Route::middleware(['auth', EnsureUserIsProvider::class, EnsureProviderIsOnboarde
     Route::get('/profile', [ProviderAccountController::class, 'show'])->name('profile.show');
     Route::put('/profile', [ProviderAccountController::class, 'update'])->name('profile.update');
     Route::put('/profile/password', [ProviderAccountController::class, 'updatePassword'])->name('profile.password');
+    Route::put('/profile/self-technician', [ProviderAccountController::class, 'updateSelfTechnician'])->name('profile.self-technician');
 
     // Support & Helpdesk
     Route::get('/support', [ProviderSupportController::class, 'index'])->name('support.index');

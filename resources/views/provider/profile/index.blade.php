@@ -131,6 +131,28 @@
                 </div>
             </form>
         </div>
+
+        <!-- "I also do jobs" (self technician) -->
+        <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 md:p-8 backdrop-blur-xl space-y-4">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">I Also Do Jobs</h2>
+
+            <p class="text-sm text-slate-300">
+                @if($doesJobs)
+                    You appear in your technician list as <span class="font-semibold text-white">You</span>. Assign jobs to yourself and work them in the mobile app with this same login.
+                @else
+                    Turn this on if you do jobs yourself. You will appear in your own technician list, can assign jobs to yourself, and can work them in the mobile app with this same login.
+                @endif
+            </p>
+
+            <form method="POST" action="{{ route('provider.profile.self-technician') }}">
+                @csrf
+                @method('PUT')
+                <input type="hidden" name="enabled" value="{{ $doesJobs ? 0 : 1 }}">
+                <button type="submit" class="px-6 py-2.5 rounded-xl text-sm font-bold transition {{ $doesJobs ? 'bg-slate-800 text-slate-200 hover:bg-slate-700' : 'bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/20 hover:brightness-110' }}">
+                    {{ $doesJobs ? 'Stop Doing Jobs Myself' : 'Turn On: I Also Do Jobs' }}
+                </button>
+            </form>
+        </div>
     @endif
 </div>
 @endsection

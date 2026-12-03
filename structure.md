@@ -123,6 +123,14 @@ The provider bids for the job.
 
 The provider assigns one of its technicians to execute the accepted job.
 
+**Solo providers ("I also do jobs").** A provider may also work jobs themselves. Switching this on gives the provider a
+*self technician profile* (`technician_profiles.user_id = provider_id = the provider`): they appear in their own fleet as
+"You", can be assigned like any technician, and use the technician job API (`/api/v1/technician/*`) with their provider
+login. It is still two roles on one account: provider actions go through `/provider`, field work through `/technician`.
+A quote the provider writes for their own job is approved by them on creation (no separate provider-approval step).
+Switching off soft-deletes the self profile and is refused while jobs are still assigned to them; it can't be removed
+any other way. `is_active` on the profile keeps its usual meaning (available for assignment / on duty).
+
 ### Rule 4 — Admin is never a normal customer/provider/technician
 
 Admin authorization must be separate.
@@ -340,7 +348,9 @@ Additional service requests
 Completion
 ```
 
-The technician app must not expose provider-level financial/account administration.
+The technician app must not expose provider-level financial/account administration to technicians. The same app also
+signs in providers, who get the provider screens (backed by `/api/v1/provider`), and, when they also do jobs, the
+technician screens.
 
 ---
 

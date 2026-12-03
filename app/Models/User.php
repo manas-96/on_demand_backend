@@ -109,6 +109,30 @@ class User extends Authenticatable implements MustVerifyEmail
     }
 
     /**
+     * Whether the user may use the technician job API: technicians, and providers who also do jobs
+     * themselves (they have a self technician profile, user_id = provider_id) with an approved company.
+     */
+    public function canWorkJobs(): bool
+    {
+        if ($this->isTechnician()) {
+            return true;
+        }
+
+        return $this->isProvider()
+            && (bool) $this->providerProfile?->is_approved
+            && $this->hasSelfTechnicianProfile();
+    }
+
+    /**
+     * Whether this provider has switched on "I also do jobs".
+     */
+    public function hasSelfTechnicianProfile(): bool
+    {
+        return $this->isProvider()
+            && TechnicianProfile::where('user_id', $this->id)->where('provider_id', $this->id)->exists();
+    }
+
+    /**
      * Get the provider profile if user is a provider.
      */
     public function providerProfile(): HasOne
@@ -117,7 +141,7 @@ class User extends Authenticatable implements MustVerifyEmail
     }
 
     /**
-     * Get the technician profile if user is a technician.
+     * Get the technician profile: a technician's own, or a provider's self profile when they also do jobs.
      */
     public function technicianProfile(): HasOne
     {

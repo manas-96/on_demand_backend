@@ -41,7 +41,7 @@ class TechnicianJobController extends Controller
     public function myJobs(Request $request): JsonResponse
     {
         $technician = $request->user();
-        if (! $technician->isTechnician()) {
+        if (! $technician->canWorkJobs()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized actor.'], 403);
         }
 
@@ -224,7 +224,7 @@ class TechnicianJobController extends Controller
     public function show(Request $request, string|int $assignmentId): JsonResponse
     {
         $technician = $request->user();
-        if (! $technician->isTechnician()) {
+        if (! $technician->canWorkJobs()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized actor.'], 403);
         }
 
@@ -567,7 +567,10 @@ class TechnicianJobController extends Controller
 
         $assignment->update(['status' => JobAssignmentStatus::Inspecting]);
 
-        if ($provider) {
+        $isOwnJob = $provider && $provider->id === $technician->id;
+
+        // A provider quoting their own job has nothing to approve, so they get no "please approve" alert.
+        if ($provider && ! $isOwnJob) {
             try {
                 app(PushNotificationService::class)->send(
                     userId: $provider->id,
@@ -589,7 +592,9 @@ class TechnicianJobController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Quotation uploaded successfully. Sent to provider for approval.',
+            'message' => $isOwnJob
+                ? 'Quotation uploaded successfully. Sent to the customer for approval.'
+                : 'Quotation uploaded successfully. Sent to provider for approval.',
             'data' => new QuoteResource($quote->load('items')),
         ], 201);
     }
@@ -713,7 +718,7 @@ class TechnicianJobController extends Controller
         ]);
 
         $technician = $request->user();
-        if (! $technician->isTechnician()) {
+        if (! $technician->canWorkJobs()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized actor.'], 403);
         }
 
@@ -977,7 +982,7 @@ class TechnicianJobController extends Controller
     public function getRatingSummary(Request $request): JsonResponse
     {
         $technician = $request->user();
-        if (! $technician->isTechnician()) {
+        if (! $technician->canWorkJobs()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized actor.'], 403);
         }
 

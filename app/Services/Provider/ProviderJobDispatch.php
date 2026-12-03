@@ -149,17 +149,21 @@ class ProviderJobDispatch
             eventId: $serviceRequest->request_number.'_tech_assigned_cust_'.$technicianUserId.'_'.now()->timestamp
         );
 
-        $this->push->send(
-            userId: $technicianUserId,
-            title: 'New Job Assignment',
-            body: 'You have been assigned to a new service request.',
-            type: NotificationType::Booking->value,
-            data: $bookingData,
-            eventId: $serviceRequest->request_number.'_tech_assigned_tech_'.$technicianUserId.'_'.now()->timestamp
-        );
-
         $this->email->sendRequestAcceptedOrAssignedToCustomer($serviceRequest, $provider, $techProfile->user);
-        $this->email->sendTechnicianAssignedToTechnician($serviceRequest, $techProfile->user, $provider);
+
+        // A provider who assigns the job to themselves needs no "new assignment" alert.
+        if ($technicianUserId !== $provider->id) {
+            $this->push->send(
+                userId: $technicianUserId,
+                title: 'New Job Assignment',
+                body: 'You have been assigned to a new service request.',
+                type: NotificationType::Booking->value,
+                data: $bookingData,
+                eventId: $serviceRequest->request_number.'_tech_assigned_tech_'.$technicianUserId.'_'.now()->timestamp
+            );
+
+            $this->email->sendTechnicianAssignedToTechnician($serviceRequest, $techProfile->user, $provider);
+        }
 
         return $assignment;
     }
