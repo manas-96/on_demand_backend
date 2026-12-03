@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Provider;
 
 use App\Http\Controllers\Controller;
 use App\Models\ProviderProfile;
-use App\Models\ServiceRequest;
+use App\Services\Provider\ProviderRequests;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
@@ -13,26 +13,13 @@ class ProviderSupportController extends Controller
     /**
      * Display real-time Provider Support & Helpdesk center from Firestore.
      */
-    public function index(Request $request): View
+    public function index(Request $request, ProviderRequests $requests): View
     {
         $provider = $request->user();
         $profile = ProviderProfile::where('user_id', $provider->id)->first();
         $firebaseConfig = config('services.firebase');
 
-        // Recent bookings associated with this provider (to link in support tickets)
-        $recentBookings = ServiceRequest::where(function ($q) use ($provider) {
-            $q->where('target_provider_id', $provider->id)
-                ->orWhereHas('jobAssignments', function ($ja) use ($provider) {
-                    $ja->where('provider_id', $provider->id);
-                })
-                ->orWhereHas('quotes', function ($qq) use ($provider) {
-                    $qq->where('provider_id', $provider->id);
-                });
-        })
-            ->with(['category', 'service'])
-            ->latest()
-            ->take(25)
-            ->get();
+        $recentBookings = $requests->recentBookings($provider);
 
         return view('provider.support.index', compact('provider', 'profile', 'firebaseConfig', 'recentBookings'));
     }

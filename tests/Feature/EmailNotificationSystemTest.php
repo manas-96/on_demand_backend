@@ -194,6 +194,7 @@ class EmailNotificationSystemTest extends TestCase
             'customer_id' => $this->customer->id,
             'service_category_id' => $this->category->id,
             'request_number' => 'SR-TEST-0001',
+            'target_provider_id' => $this->provider->id,
             'status' => ServiceRequestStatus::Submitted,
             'request_type' => 'broadcast',
             'description' => 'Pipe leak',

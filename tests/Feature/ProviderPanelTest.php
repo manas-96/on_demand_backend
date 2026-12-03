@@ -895,6 +895,7 @@ class ProviderPanelTest extends TestCase
         $futureDate = now()->addDays(5);
         $serviceRequest = ServiceRequest::create([
             'request_number' => 'SR-FUTURE-API-001',
+            'target_provider_id' => $this->providerA->id,
             'customer_id' => $this->customer->id,
             'description' => 'Future API job',
             'address_line' => '789 Future Ave',
@@ -934,6 +935,7 @@ class ProviderPanelTest extends TestCase
 
         $serviceRequest = ServiceRequest::create([
             'request_number' => 'SR-TODAY-API-001',
+            'target_provider_id' => $this->providerA->id,
             'customer_id' => $this->customer->id,
             'description' => 'Today API job',
             'address_line' => '789 Today Ave',

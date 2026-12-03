@@ -2,22 +2,15 @@
 
 namespace App\Http\Controllers\Provider;
 
-use App\Enums\JobAssignmentStatus;
 use App\Enums\NotificationType;
-use App\Enums\ProviderJobRequestStatus;
-use App\Enums\ServiceRequestStatus;
+use App\Exceptions\ProviderActionException;
 use App\Http\Controllers\Controller;
-use App\Models\JobAssignment;
-use App\Models\JobInspection;
-use App\Models\JobProgress;
-use App\Models\ProviderBid;
-use App\Models\ProviderJobRequest;
-use App\Models\Quote;
-use App\Models\ServiceRequest;
-use App\Models\User;
+use App\Http\Requests\Provider\AssignTechnicianRequest;
+use App\Http\Requests\Provider\UpdateQuoteRequest;
 use App\Services\Bidding\BiddingService;
 use App\Services\BusinessTime;
-use App\Services\EmailNotificationService;
+use App\Services\Provider\ProviderJobDispatch;
+use App\Services\Provider\ProviderRequests;
 use App\Services\PushNotificationService;
 use App\Services\Quote\QuoteService;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -26,45 +19,18 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 
 class ProviderRequestController extends Controller
 {
+    public function __construct(private ProviderRequests $requests) {}
+
     /**
      * Display incoming job invitations for provider.
      */
     public function incoming(Request $request): View
     {
-        $providerId = $request->user()->id;
-
-        $query = ProviderJobRequest::with(['serviceRequest.category', 'serviceRequest.subCategory', 'serviceRequest.service', 'serviceRequest.customer'])
-            ->where('provider_id', $providerId)
-            ->whereIn('status', ['sent', 'viewed'])
-            ->whereDoesntHave('serviceRequest.jobAssignments', function ($q) use ($providerId) {
-                $q->where('provider_id', $providerId);
-            });
-
-        if ($search = trim($request->get('search', ''))) {
-            $query->whereHas('serviceRequest', function ($q) use ($search) {
-                $q->where(function ($sub) use ($search) {
-                    $sub->where('request_number', 'like', "%{$search}%")
-                        ->orWhere('description', 'like', "%{$search}%")
-                        ->orWhere('address_line', 'like', "%{$search}%")
-                        ->orWhereHas('customer', function ($cq) use ($search) {
-                            $cq->where('name', 'like', "%{$search}%")
-                                ->orWhere('phone', 'like', "%{$search}%")
-                                ->orWhere('email', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('category', function ($catQ) use ($search) {
-                            $catQ->where('name', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('service', function ($servQ) use ($search) {
-                            $servQ->where('name', 'like', "%{$search}%");
-                        });
-                });
-            });
-        }
-
-        $jobRequests = $query->latest()->paginate(15)->withQueryString();
+        $jobRequests = $this->requests->incoming($request->user(), $request->get('search'));
         $tab = 'incoming';
 
         return view('provider.requests.index', compact('jobRequests', 'tab'));
@@ -75,59 +41,7 @@ class ProviderRequestController extends Controller
      */
     public function accepted(Request $request): View
     {
-        $providerId = $request->user()->id;
-
-        $query = ProviderJobRequest::with([
-            'serviceRequest.category',
-            'serviceRequest.subCategory',
-            'serviceRequest.service',
-            'serviceRequest.customer',
-            'serviceRequest.quotes.items',
-            'serviceRequest.jobAssignments.technician',
-        ])
-            ->where('provider_id', $providerId)
-            ->where(function ($q) use ($providerId) {
-                $q->whereIn('status', ['selected', 'accepted', 'bid_submitted'])
-                    ->orWhereHas('serviceRequest.jobAssignments', function ($aQ) use ($providerId) {
-                        $aQ->where('provider_id', $providerId);
-                    });
-            });
-
-        if ($request->filled('status')) {
-            $status = $request->get('status');
-            if (in_array($status, ['selected', 'accepted'])) {
-                $query->whereHas('serviceRequest', function ($q) {
-                    $q->whereIn('status', ['awarded', 'selected', 'invited', 'in_negotiation']);
-                });
-            } else {
-                $query->whereHas('serviceRequest', function ($q) use ($status) {
-                    $q->where('status', $status);
-                });
-            }
-        }
-
-        if ($search = trim($request->get('search', ''))) {
-            $query->whereHas('serviceRequest', function ($q) use ($search) {
-                $q->where(function ($sub) use ($search) {
-                    $sub->where('request_number', 'like', "%{$search}%")
-                        ->orWhere('description', 'like', "%{$search}%")
-                        ->orWhere('address_line', 'like', "%{$search}%")
-                        ->orWhereHas('customer', function ($cq) use ($search) {
-                            $cq->where('name', 'like', "%{$search}%")
-                                ->orWhere('phone', 'like', "%{$search}%")
-                                ->orWhere('email', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('category', function ($catQ) use ($search) {
-                            $catQ->where('name', 'like', "%{$search}%");
-                        })
-                        ->orWhereHas('service', function ($servQ) use ($search) {
-                            $servQ->where('name', 'like', "%{$search}%");
-                        });
-                });
-            });
-        }
-
-        $jobRequests = $query->latest()->paginate(15)->withQueryString();
+        $jobRequests = $this->requests->accepted($request->user(), $request->get('status'), $request->get('search'));
         $tab = 'accepted';
 
         return view('provider.requests.index', compact('jobRequests', 'tab'));
@@ -150,53 +64,7 @@ class ProviderRequestController extends Controller
      */
     public function show(Request $request, int $id): View
     {
-        $providerId = $request->user()->id;
-
-        // Find provider job request strictly scoped to authenticated provider
-        $jobRequest = ProviderJobRequest::with([
-            'serviceRequest.category',
-            'serviceRequest.subCategory',
-            'serviceRequest.service',
-            'serviceRequest.customer',
-            'serviceRequest.photos',
-        ])
-            ->where('provider_id', $providerId)
-            ->findOrFail($id);
-
-        $serviceRequest = $jobRequest->serviceRequest;
-
-        // Load bid and job assignment specific to this provider
-        $myBid = ProviderBid::with('offers')
-            ->where('service_request_id', $serviceRequest->id)
-            ->where('provider_id', $providerId)
-            ->first();
-
-        $assignment = JobAssignment::with('technician')
-            ->where('service_request_id', $serviceRequest->id)
-            ->where('provider_id', $providerId)
-            ->first();
-
-        $providerProfile = $request->user()->providerProfile;
-        $technicians = $providerProfile
-            ? $providerProfile->technicians()->with('user')->where('is_active', true)->where('is_approved', true)->get()
-            : collect();
-
-        $quote = Quote::with(['items', 'technician'])
-            ->where('service_request_id', $serviceRequest->id)
-            ->latest()
-            ->first();
-
-        $inspections = JobInspection::with('technician')
-            ->where('service_request_id', $serviceRequest->id)
-            ->latest()
-            ->get();
-
-        $progressUpdates = JobProgress::with('technician')
-            ->where('service_request_id', $serviceRequest->id)
-            ->latest()
-            ->get();
-
-        return view('provider.requests.show', compact('jobRequest', 'serviceRequest', 'myBid', 'assignment', 'technicians', 'quote', 'inspections', 'progressUpdates'));
+        return view('provider.requests.show', $this->requests->details($request->user(), $id));
     }
 
     /**
@@ -210,7 +78,7 @@ class ProviderRequestController extends Controller
             'message' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $jobRequest = ProviderJobRequest::where('provider_id', $request->user()->id)->findOrFail($id);
+        $jobRequest = $this->requests->findJobRequest($request->user(), $id);
 
         $biddingService->submitBid($request->user(), $jobRequest->serviceRequest, $validated);
 
@@ -220,92 +88,15 @@ class ProviderRequestController extends Controller
     /**
      * Assign technician to awarded request from provider panel.
      */
-    public function assignTechnician(Request $request, int $id): RedirectResponse
+    public function assignTechnician(AssignTechnicianRequest $request, int $id, ProviderJobDispatch $dispatch): RedirectResponse
     {
-        $validated = $request->validate([
-            'technician_id' => ['required', 'exists:users,id'],
-        ]);
+        $jobRequest = $this->requests->findJobRequest($request->user(), $id);
 
-        $jobRequest = ProviderJobRequest::where('provider_id', $request->user()->id)->findOrFail($id);
-        $serviceRequest = $jobRequest->serviceRequest;
-
-        if (! $serviceRequest->isTechnicianAssignmentAllowed()) {
-            $formattedDate = $serviceRequest->preferred_date ? $serviceRequest->preferred_date->format('M d, Y') : 'the scheduled date';
-
-            return back()->with('error', "Technician assignment is locked until the scheduled booking date ({$formattedDate}).");
+        try {
+            $dispatch->assignTechnician($request->user(), $jobRequest->serviceRequest, (int) $request->validated('technician_id'));
+        } catch (ProviderActionException $e) {
+            return back()->with('error', $e->getMessage());
         }
-
-        $providerProfile = $request->user()->providerProfile;
-        $techProfile = $providerProfile
-            ? $providerProfile->technicians()
-                ->where('user_id', $validated['technician_id'])
-                ->where('is_active', true)
-                ->where('is_approved', true)
-                ->first()
-            : null;
-
-        if (! $techProfile) {
-            return back()->with('error', 'Selected technician is inactive or does not belong to your organization.');
-        }
-
-        JobAssignment::updateOrCreate(
-            [
-                'service_request_id' => $serviceRequest->id,
-                'provider_id' => $request->user()->id,
-            ],
-            [
-                'technician_id' => $validated['technician_id'],
-                'assigned_at' => now(),
-                'status' => JobAssignmentStatus::Assigned,
-            ]
-        );
-
-        $serviceRequest->update(['status' => ServiceRequestStatus::Assigned]);
-        $jobRequest->update(['status' => ProviderJobRequestStatus::Selected]);
-
-        $technicianId = $validated['technician_id'];
-
-        // Customer Notification
-        app(PushNotificationService::class)->send(
-            userId: $serviceRequest->customer_id,
-            title: 'Technician Assigned',
-            body: 'A technician has been assigned to your service request.',
-            type: NotificationType::Booking->value,
-            data: [
-                'type' => 'booking',
-                'booking_id' => $serviceRequest->request_number,
-                'screen' => 'booking_details',
-            ],
-            eventId: $serviceRequest->request_number.'_tech_assigned_cust_'.$technicianId.'_'.now()->timestamp
-        );
-
-        // Technician Notification
-        app(PushNotificationService::class)->send(
-            userId: $technicianId,
-            title: 'New Job Assignment',
-            body: 'You have been assigned to a new service request.',
-            type: NotificationType::Booking->value,
-            data: [
-                'type' => 'booking',
-                'booking_id' => $serviceRequest->request_number,
-                'screen' => 'booking_details',
-            ],
-            eventId: $serviceRequest->request_number.'_tech_assigned_tech_'.$technicianId.'_'.now()->timestamp
-        );
-
-        $techUser = $techProfile?->user ?? User::find($technicianId);
-
-        app(EmailNotificationService::class)->sendRequestAcceptedOrAssignedToCustomer(
-            $serviceRequest,
-            $request->user(),
-            $techUser
-        );
-
-        app(EmailNotificationService::class)->sendTechnicianAssignedToTechnician(
-            $serviceRequest,
-            $techUser,
-            $request->user()
-        );
 
         return back()->with('success', 'Technician assigned successfully.');
     }
@@ -313,31 +104,9 @@ class ProviderRequestController extends Controller
     /**
      * Accept a job request directly from provider panel.
      */
-    public function acceptRequest(Request $request, int $id): RedirectResponse
+    public function acceptRequest(Request $request, int $id, ProviderJobDispatch $dispatch): RedirectResponse
     {
-        $jobRequest = ProviderJobRequest::where('provider_id', $request->user()->id)->findOrFail($id);
-        $serviceRequest = $jobRequest->serviceRequest;
-
-        $jobRequest->update(['status' => ProviderJobRequestStatus::Selected]);
-        $serviceRequest->update(['status' => ServiceRequestStatus::Awarded]);
-
-        app(PushNotificationService::class)->send(
-            userId: $serviceRequest->customer_id,
-            title: 'Job Accepted',
-            body: 'Your service request has been accepted by the provider.',
-            type: NotificationType::Booking->value,
-            data: [
-                'type' => 'booking',
-                'booking_id' => $serviceRequest->request_number,
-                'screen' => 'booking_details',
-            ],
-            eventId: $serviceRequest->request_number.'_accepted_'.$serviceRequest->customer_id.'_'.now()->timestamp
-        );
-
-        app(EmailNotificationService::class)->sendRequestAcceptedOrAssignedToCustomer(
-            $serviceRequest,
-            $request->user()
-        );
+        $dispatch->accept($request->user(), $this->requests->findJobRequest($request->user(), $id));
 
         return back()->with('success', 'Job request accepted successfully! You can now assign a technician.');
     }
@@ -347,14 +116,7 @@ class ProviderRequestController extends Controller
      */
     public function approveQuote(Request $request, int $quoteId, QuoteService $quoteService): RedirectResponse
     {
-        $quote = Quote::where(function ($q) use ($request) {
-            $q->where('provider_id', $request->user()->id)
-                ->orWhereHas('serviceRequest.jobAssignments', function ($aq) use ($request) {
-                    $aq->where('provider_id', $request->user()->id);
-                });
-        })->findOrFail($quoteId);
-
-        $quoteService->approveByProvider($request->user(), $quote);
+        $quoteService->approveByProvider($request->user(), $this->requests->findQuote($request->user(), $quoteId));
 
         return back()->with('success', 'Quotation approved successfully! It is now visible to the customer.');
     }
@@ -362,35 +124,18 @@ class ProviderRequestController extends Controller
     /**
      * Provider updates technician-submitted quotation details.
      */
-    public function updateQuote(Request $request, int $quoteId, QuoteService $quoteService): RedirectResponse
+    public function updateQuote(UpdateQuoteRequest $request, int $quoteId, QuoteService $quoteService): RedirectResponse
     {
-        $request->validate([
-            'items' => ['required', 'array', 'min:1'],
-            'items.*.description' => ['required', 'string', 'max:255'],
-            'items.*.type' => ['required', 'string', 'in:labor,material,additional_service'],
-            'items.*.quantity' => ['required', 'numeric', 'min:0.01'],
-            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
-            'tax_rate' => ['nullable', 'numeric', 'min:0', 'max:1'],
-            'discount' => ['nullable', 'numeric', 'min:0'],
-            'notes' => ['nullable', 'string'],
-            'approve' => ['nullable', 'boolean'],
-        ]);
-
-        $quote = Quote::where(function ($q) use ($request) {
-            $q->where('provider_id', $request->user()->id)
-                ->orWhereHas('serviceRequest.jobAssignments', function ($aq) use ($request) {
-                    $aq->where('provider_id', $request->user()->id);
-                });
-        })->findOrFail($quoteId);
+        $validated = $request->validated();
         $shouldApprove = $request->boolean('approve');
 
         $quoteService->updateQuoteByProvider(
             provider: $request->user(),
-            quote: $quote,
-            items: $request->items,
-            taxRate: (float) ($request->tax_rate ?? 0.05),
-            discount: (float) ($request->discount ?? 0.00),
-            notes: $request->notes,
+            quote: $this->requests->findQuote($request->user(), $quoteId),
+            items: $validated['items'],
+            taxRate: (float) ($validated['tax_rate'] ?? 0.05),
+            discount: (float) ($validated['discount'] ?? 0.00),
+            notes: $validated['notes'] ?? null,
             approve: $shouldApprove
         );
 
@@ -406,17 +151,9 @@ class ProviderRequestController extends Controller
      */
     public function technicianLocation(Request $request, int $id): JsonResponse
     {
-        $providerId = $request->user()->id;
+        $location = $this->requests->technicianLocation($request->user(), $id);
 
-        $jobRequest = ProviderJobRequest::where('provider_id', $providerId)->findOrFail($id);
-        $serviceRequest = $jobRequest->serviceRequest;
-
-        $assignment = JobAssignment::with(['technician.technicianProfile'])
-            ->where('service_request_id', $serviceRequest->id)
-            ->where('provider_id', $providerId)
-            ->first();
-
-        if (! $assignment || ! $assignment->technician) {
+        if (! $location) {
             return response()->json([
                 'success' => false,
                 'assigned' => false,
@@ -424,59 +161,19 @@ class ProviderRequestController extends Controller
             ]);
         }
 
-        $techUser = $assignment->technician;
-        $profile = $techUser->technicianProfile;
-
-        // Destination coordinates from service request
-        $destLat = (float) ($serviceRequest->latitude ?? 12.9716);
-        $destLng = (float) ($serviceRequest->longitude ?? 77.5946);
-
-        // Tech live coordinates, or fallback nearby initial location if not set yet
-        $techLat = $profile?->current_latitude !== null
-            ? (float) $profile->current_latitude
-            : ($destLat - 0.012);
-
-        $techLng = $profile?->current_longitude !== null
-            ? (float) $profile->current_longitude
-            : ($destLng - 0.009);
-
-        $lastUpdated = $profile?->last_location_at
-            ? $profile->last_location_at->diffForHumans()
-            : 'Just now';
-
-        $statusVal = is_object($assignment->status) ? $assignment->status->value : (string) $assignment->status;
-
         return response()->json([
             'success' => true,
             'assigned' => true,
-            'technician_id' => $techUser->id,
-            'technician_name' => $techUser->name,
-            'technician_email' => $techUser->email,
-            'technician_phone' => $techUser->phone ?? 'N/A',
-            'duty_status' => $profile?->duty_status ?? 'online',
-            'assignment_status' => ucfirst(str_replace('_', ' ', $statusVal)),
-            'latitude' => $techLat,
-            'longitude' => $techLng,
-            'destination_latitude' => $destLat,
-            'destination_longitude' => $destLng,
-            'destination_address' => $serviceRequest->address_line ?? 'Service Location',
-            'last_updated' => $lastUpdated,
+            ...$location,
         ]);
     }
 
     /**
      * Download PDF invoice for a completed/assigned service request.
      */
-    public function downloadInvoice(Request $request, int $id)
+    public function downloadInvoice(Request $request, int $id): Response
     {
-        $providerId = $request->user()->id;
-
-        $jobRequest = ProviderJobRequest::where('provider_id', $providerId)->find($id);
-        if (! $jobRequest) {
-            $serviceRequest = ServiceRequest::findOrFail($id);
-        } else {
-            $serviceRequest = $jobRequest->serviceRequest;
-        }
+        $serviceRequest = $this->requests->findServiceRequest($request->user(), $id);
 
         $serviceRequest->load([
             'category',
@@ -592,11 +289,7 @@ class ProviderRequestController extends Controller
             'message' => ['required', 'string'],
         ]);
 
-        $jobRequest = ProviderJobRequest::with('serviceRequest.customer')
-            ->where('provider_id', $request->user()->id)
-            ->findOrFail($id);
-
-        $serviceRequest = $jobRequest->serviceRequest;
+        $serviceRequest = $this->requests->findJobRequest($request->user(), $id)->serviceRequest;
         $customer = $serviceRequest->customer;
 
         if ($customer) {
@@ -631,25 +324,8 @@ class ProviderRequestController extends Controller
             'message' => ['required', 'string', 'max:2000'],
         ]);
 
-        $providerId = $request->user()->id;
-
-        // Support lookup by either ProviderJobRequest ID or ServiceRequest ID
-        $jobRequest = ProviderJobRequest::with('serviceRequest.customer')
-            ->where('provider_id', $providerId)
-            ->find($id);
-
-        if (! $jobRequest) {
-            $serviceRequest = ServiceRequest::with('customer')
-                ->where('id', $id)
-                ->where(function ($q) use ($providerId) {
-                    $q->where('target_provider_id', $providerId)
-                        ->orWhereHas('jobAssignments', fn ($aq) => $aq->where('provider_id', $providerId))
-                        ->orWhereHas('providerJobRequests', fn ($pq) => $pq->where('provider_id', $providerId));
-                })
-                ->firstOrFail();
-        } else {
-            $serviceRequest = $jobRequest->serviceRequest;
-        }
+        // Accepts either the provider's job request id or the service request id.
+        $serviceRequest = $this->requests->findServiceRequest($request->user(), $id)->loadMissing('customer');
 
         $customer = $serviceRequest->customer;
         $customerId = $customer?->id ?? $serviceRequest->customer_id;

@@ -7,3 +7,4 @@ Before planning or editing, find the row whose globs match the file's path and r
 | app/** | .ai/rules/app.md |
 | app/Http/Controllers/**/*Support* | .ai/rules/controllers.md |
 | app/Services/Payment/** | .ai/rules/payment.md |
+| app/Http/Controllers/{Provider,Api/V1/Provider}/** | .ai/rules/provider.md |
