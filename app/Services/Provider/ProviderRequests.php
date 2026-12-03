@@ -87,8 +87,8 @@ class ProviderRequests
     }
 
     /**
-     * A service request the provider is involved in, looked up by the provider's job request id first,
-     * then by service request id (invited, targeted directly, or assigned).
+     * Web panel lookup: a service request the provider is involved in, by the provider's job request id first,
+     * then by service request id. The API must use findInvolved(), which never reads a job request id.
      */
     public function findServiceRequest(User $provider, int $id): ServiceRequest
     {
@@ -100,9 +100,34 @@ class ProviderRequests
             return $jobRequest->serviceRequest;
         }
 
-        return ServiceRequest::whereKey($id)
+        return $this->findInvolved($provider, $id);
+    }
+
+    /**
+     * A service request the provider is involved in (invited, targeted directly, or assigned),
+     * by service request id or request number.
+     */
+    public function findInvolved(User $provider, int|string $idOrNumber): ServiceRequest
+    {
+        return ServiceRequest::query()
+            ->when(
+                ctype_digit((string) $idOrNumber),
+                fn (Builder $q) => $q->whereKey((int) $idOrNumber),
+                fn (Builder $q) => $q->where('request_number', (string) $idOrNumber),
+            )
             ->where(fn (Builder $q) => $this->scopeInvolving($q, $provider))
             ->firstOrFail();
+    }
+
+    /**
+     * The provider's invitation on a service request, if they were invited.
+     */
+    public function jobRequestFor(User $provider, ServiceRequest $serviceRequest): ?ProviderJobRequest
+    {
+        return ProviderJobRequest::where('provider_id', $provider->id)
+            ->where('service_request_id', $serviceRequest->id)
+            ->latest()
+            ->first();
     }
 
     /**
@@ -114,35 +139,34 @@ class ProviderRequests
     }
 
     /**
-     * Everything the request detail screen shows.
+     * Everything the web request detail page shows, by the provider's job request id.
      *
      * @return array{jobRequest: ProviderJobRequest, serviceRequest: ServiceRequest, myBid: ?ProviderBid, assignment: ?JobAssignment, technicians: Collection<int, TechnicianProfile>, quote: ?Quote, inspections: Collection<int, JobInspection>, progressUpdates: Collection<int, JobProgress>}
      */
     public function details(User $provider, int $jobRequestId): array
     {
-        $jobRequest = ProviderJobRequest::with([
-            'serviceRequest.category',
-            'serviceRequest.subCategory',
-            'serviceRequest.service',
-            'serviceRequest.customer',
-            'serviceRequest.photos',
-        ])
-            ->where('provider_id', $provider->id)
-            ->findOrFail($jobRequestId);
+        $jobRequest = $this->findJobRequest($provider, $jobRequestId);
 
-        $serviceRequest = $jobRequest->serviceRequest;
+        return $this->detailsFor($provider, $jobRequest->serviceRequest, $jobRequest);
+    }
+
+    /**
+     * Everything a request detail screen shows for a service request the provider is involved in.
+     *
+     * @return array{jobRequest: ?ProviderJobRequest, serviceRequest: ServiceRequest, myBid: ?ProviderBid, assignment: ?JobAssignment, technicians: Collection<int, TechnicianProfile>, quote: ?Quote, inspections: Collection<int, JobInspection>, progressUpdates: Collection<int, JobProgress>}
+     */
+    public function detailsFor(User $provider, ServiceRequest $serviceRequest, ?ProviderJobRequest $jobRequest = null): array
+    {
+        $serviceRequest->loadMissing(['category', 'subCategory', 'service', 'customer', 'photos']);
 
         return [
-            'jobRequest' => $jobRequest,
+            'jobRequest' => $jobRequest ?? $this->jobRequestFor($provider, $serviceRequest),
             'serviceRequest' => $serviceRequest,
             'myBid' => ProviderBid::with('offers')
                 ->where('service_request_id', $serviceRequest->id)
                 ->where('provider_id', $provider->id)
                 ->first(),
-            'assignment' => JobAssignment::with('technician')
-                ->where('service_request_id', $serviceRequest->id)
-                ->where('provider_id', $provider->id)
-                ->first(),
+            'assignment' => $this->assignmentFor($provider, $serviceRequest),
             'technicians' => $this->technicians->assignable($provider),
             'quote' => Quote::with(['items', 'technician'])
                 ->where('service_request_id', $serviceRequest->id)
@@ -160,14 +184,23 @@ class ProviderRequests
     }
 
     /**
+     * The provider's technician assignment on a service request, if any.
+     */
+    public function assignmentFor(User $provider, ServiceRequest $serviceRequest): ?JobAssignment
+    {
+        return JobAssignment::with('technician')
+            ->where('service_request_id', $serviceRequest->id)
+            ->where('provider_id', $provider->id)
+            ->first();
+    }
+
+    /**
      * Live location of the technician assigned to the provider's request, or null when none is assigned.
      *
      * @return array{technician_id: int, technician_name: string, technician_email: ?string, technician_phone: string, duty_status: string, assignment_status: string, latitude: float, longitude: float, destination_latitude: float, destination_longitude: float, destination_address: string, last_updated: string}|null
      */
-    public function technicianLocation(User $provider, int $jobRequestId): ?array
+    public function technicianLocation(User $provider, ServiceRequest $serviceRequest): ?array
     {
-        $serviceRequest = $this->findJobRequest($provider, $jobRequestId)->serviceRequest;
-
         $assignment = JobAssignment::with(['technician.technicianProfile'])
             ->where('service_request_id', $serviceRequest->id)
             ->where('provider_id', $provider->id)

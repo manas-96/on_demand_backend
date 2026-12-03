@@ -8,12 +8,11 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Provider\AssignTechnicianRequest;
 use App\Http\Requests\Provider\UpdateQuoteRequest;
 use App\Services\Bidding\BiddingService;
-use App\Services\BusinessTime;
+use App\Services\Provider\ProviderInvoicePdf;
 use App\Services\Provider\ProviderJobDispatch;
 use App\Services\Provider\ProviderRequests;
 use App\Services\PushNotificationService;
 use App\Services\Quote\QuoteService;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -106,7 +105,11 @@ class ProviderRequestController extends Controller
      */
     public function acceptRequest(Request $request, int $id, ProviderJobDispatch $dispatch): RedirectResponse
     {
-        $dispatch->accept($request->user(), $this->requests->findJobRequest($request->user(), $id));
+        try {
+            $dispatch->accept($request->user(), $this->requests->findJobRequest($request->user(), $id));
+        } catch (ProviderActionException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
         return back()->with('success', 'Job request accepted successfully! You can now assign a technician.');
     }
@@ -151,7 +154,10 @@ class ProviderRequestController extends Controller
      */
     public function technicianLocation(Request $request, int $id): JsonResponse
     {
-        $location = $this->requests->technicianLocation($request->user(), $id);
+        $location = $this->requests->technicianLocation(
+            $request->user(),
+            $this->requests->findJobRequest($request->user(), $id)->serviceRequest,
+        );
 
         if (! $location) {
             return response()->json([
@@ -171,107 +177,12 @@ class ProviderRequestController extends Controller
     /**
      * Download PDF invoice for a completed/assigned service request.
      */
-    public function downloadInvoice(Request $request, int $id): Response
+    public function downloadInvoice(Request $request, int $id, ProviderInvoicePdf $invoicePdf): Response
     {
         $serviceRequest = $this->requests->findServiceRequest($request->user(), $id);
 
-        $serviceRequest->load([
-            'category',
-            'subCategory',
-            'service',
-            'customer',
-            'targetProvider',
-            'jobAssignments.technician',
-            'quotes.items',
-            'invoices.items',
-        ]);
-
-        $customer = $serviceRequest->customer;
-        $provider = $serviceRequest->targetProvider ?? $request->user();
-        $technician = $serviceRequest->jobAssignments->first()?->technician;
-        $quote = $serviceRequest->quotes()->latest()->first();
-        $invoice = $serviceRequest->invoices()->latest()->first();
-
-        $invoiceNumber = $invoice?->invoice_number ?? 'INV-'.str_pad((string) $serviceRequest->id, 6, '0', STR_PAD_LEFT);
-        $requestNumber = $serviceRequest->request_number ?? 'SR-'.$serviceRequest->id;
-
-        $items = [];
-        $subtotal = 0.0;
-        $tax = 0.0;
-        $discount = 0.0;
-        $total = 0.0;
-
-        if ($invoice && $invoice->items->isNotEmpty()) {
-            foreach ($invoice->items as $invItem) {
-                $amt = (float) $invItem->amount;
-                $items[] = [
-                    'description' => $invItem->description,
-                    'type' => 'Service',
-                    'unit_price' => $amt,
-                    'total_price' => $amt,
-                ];
-            }
-            $subtotal = (float) $invoice->subtotal;
-            $tax = (float) $invoice->tax;
-            $discount = (float) $invoice->discount;
-            $total = (float) $invoice->total;
-        } elseif ($quote && $quote->items->isNotEmpty()) {
-            foreach ($quote->items as $qItem) {
-                $items[] = [
-                    'description' => $qItem->description,
-                    'type' => $qItem->type ?? 'Service',
-                    'unit_price' => (float) $qItem->unit_price,
-                    'total_price' => (float) $qItem->total_price,
-                ];
-            }
-            $subtotal = (float) $quote->labor_subtotal + (float) $quote->material_subtotal;
-            $tax = (float) $quote->tax;
-            $discount = (float) $quote->discount;
-            $total = (float) $quote->total;
-        } else {
-            $basePrice = (float) ($serviceRequest->service?->base_price ?? 250.00);
-            $items[] = [
-                'description' => $serviceRequest->service?->name ?? $serviceRequest->description ?? 'Service Request Standard Package',
-                'type' => 'Service',
-                'unit_price' => $basePrice,
-                'total_price' => $basePrice,
-            ];
-            $subtotal = $basePrice;
-            $tax = round($subtotal * 0.05, 2);
-            $total = $subtotal + $tax;
-        }
-
-        $tipAmount = (float) ($invoice?->tip_amount ?? 0);
-        if ($invoice && (float) $invoice->total > 0) {
-            $total = (float) $invoice->total;
-        } else {
-            $total = round($subtotal + $tax - $discount + $tipAmount, 2);
-        }
-        $depositPaid = min($serviceRequest->depositPaidAmount(), $total);
-
-        $pdfData = [
-            'invoiceNumber' => $invoiceNumber,
-            'requestNumber' => $requestNumber,
-            'dateIssued' => BusinessTime::now($serviceRequest->localTimezone())->format('M d, Y'),
-            'customerName' => $customer?->name ?? 'Valued Customer',
-            'customerEmail' => $customer?->email ?? 'customer@example.com',
-            'customerPhone' => $customer?->phone ?? 'N/A',
-            'serviceAddress' => $serviceRequest->address_line ?? 'Customer Address',
-            'providerName' => $provider?->name ?? 'Grab A Hand Provider',
-            'technicianName' => $technician?->name ?? 'Assigned Technician',
-            'serviceTitle' => $serviceRequest->service?->name ?? $serviceRequest->description ?? 'On-Demand Service',
-            'categoryName' => $serviceRequest->category?->name ?? 'General Maintenance',
-            'items' => $items,
-            'subtotal' => $subtotal,
-            'tax' => $tax,
-            'discount' => $discount,
-            'tipAmount' => $tipAmount,
-            'total' => $total,
-            'depositPaid' => $depositPaid,
-        ];
-
-        $pdf = Pdf::loadView('invoices.pdf', $pdfData);
-        $filename = "Invoice-{$requestNumber}.pdf";
+        $pdf = $invoicePdf->render($serviceRequest, $request->user());
+        $filename = $invoicePdf->filename($serviceRequest);
 
         if ($request->boolean('inline') || $request->get('disposition') === 'inline') {
             return $pdf->stream($filename);

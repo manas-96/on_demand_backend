@@ -72,4 +72,23 @@ class ImageUploadService
             $this->deleteImage($filePath, $disk);
         }
     }
+
+    /**
+     * Public URL for a stored image path (absolute URLs pass through).
+     */
+    public static function publicUrl(string $filePath): string
+    {
+        if (Str::startsWith($filePath, ['http://', 'https://'])) {
+            return $filePath;
+        }
+
+        $cleanPath = ltrim($filePath, '/');
+        if (Str::startsWith($cleanPath, 'storage/')) {
+            $cleanPath = Str::after($cleanPath, 'storage/');
+        } elseif (Str::startsWith($cleanPath, 'public/')) {
+            $cleanPath = Str::after($cleanPath, 'public/');
+        }
+
+        return asset('storage/'.$cleanPath);
+    }
 }

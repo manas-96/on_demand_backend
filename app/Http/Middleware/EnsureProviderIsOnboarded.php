@@ -20,20 +20,20 @@ class EnsureProviderIsOnboarded
         $user = $request->user();
 
         if (! $user->hasVerifiedEmail()) {
-            return $this->deny($request, 'provider.onboarding.verify-email', 'Please verify your email address first.');
+            return $this->deny($request, 'provider.onboarding.verify-email', 'provider_email_unverified', 'Please verify your email address first.');
         }
 
         if (! $user->providerProfile?->is_approved) {
-            return $this->deny($request, 'provider.onboarding.pending', 'Your provider account is awaiting admin approval.');
+            return $this->deny($request, 'provider.onboarding.pending', 'provider_pending_approval', 'Your provider account is awaiting admin approval.');
         }
 
         return $next($request);
     }
 
-    private function deny(Request $request, string $route, string $message): Response
+    private function deny(Request $request, string $route, string $code, string $message): Response
     {
         if ($request->wantsJson()) {
-            return response()->json(['success' => false, 'message' => $message], 403);
+            return response()->json(['success' => false, 'code' => $code, 'message' => $message], 403);
         }
 
         return redirect()->route($route);

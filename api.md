@@ -27,10 +27,21 @@ Welcome to the official RESTful API documentation for the On-Demand Service Plat
    - [GET /api/v1/customer/requests/{id}/payment-summary](#get-apiv1customerrequestsidpayment-summary)
    - [POST /api/v1/stripe/webhook](#post-apiv1stripewebhook)
 4. [Service Provider APIs](#4-service-provider-apis)
+   - [Access, ids and errors](#access-ids-and-errors)
+   - [GET /api/v1/provider/dashboard](#get-apiv1providerdashboard)
    - [GET /api/v1/provider/requests](#get-apiv1providerrequests)
-   - [POST /api/v1/provider/requests/{requestId}/bid](#post-apiv1providerrequestsrequestidbid)
-   - [POST /api/v1/provider/requests/{requestId}/assign-technician](#post-apiv1providerrequestsrequestidassign-technician)
+   - [GET /api/v1/provider/requests/{id}](#get-apiv1providerrequestsid)
+   - [POST /api/v1/provider/requests/{id}/accept](#post-apiv1providerrequestsidaccept)
+   - [POST /api/v1/provider/requests/{id}/assign-technician](#post-apiv1providerrequestsidassign-technician)
+   - [GET /api/v1/provider/requests/{id}/technician-location](#get-apiv1providerrequestsidtechnician-location)
+   - [GET /api/v1/provider/requests/{id}/invoice/download](#get-apiv1providerrequestsidinvoicedownload)
+   - [POST /api/v1/provider/requests/{id}/bid](#post-apiv1providerrequestsidbid)
+   - [POST /api/v1/provider/quotes/{quoteId}/approve](#post-apiv1providerquotesquoteidapprove)
+   - [PUT /api/v1/provider/quotes/{quoteId}](#put-apiv1providerquotesquoteid)
+   - [Technicians](#technicians)
    - [GET /api/v1/provider/earnings](#get-apiv1providerearnings)
+   - [Profile](#profile)
+   - [GET /api/v1/provider/support/bookings](#get-apiv1providersupportbookings)
 5. [Field Technician APIs](#5-field-technician-apis)
    - [GET /api/v1/technician/jobs](#get-apiv1technicianjobs)
    - [GET /api/v1/technician/jobs/{assignmentId}](#get-apiv1technicianjobsassignmentid)
@@ -141,6 +152,15 @@ Accept: application/json
     "is_active": true,
     "created_at": "2026-09-04T12:00:00.000000Z"
   }
+}
+```
+- **Provider accounts** also carry a `provider` block (absent for other roles). The app shows the provider screens only when `can_use_panel` is true; otherwise a "verify email" or "awaiting approval" screen:
+```json
+"provider": {
+  "company_name": "Acme Repairs",
+  "email_verified": true,
+  "is_approved": true,
+  "can_use_panel": true
 }
 ```
 
@@ -590,150 +610,249 @@ The old `POST /customer/requests/{id}/pay`, `POST /customer/invoices/{invoiceId}
 
 ## 4. Service Provider APIs
 
-### GET `/api/v1/provider/requests`
-- **Scenario**: Provider retrieves a paginated list of incoming job invitations dispatched to their organization within service radius.
-- **Headers**: `Authorization: Bearer <TOKEN>`, `Accept: application/json`
-- **Query Parameters**: `page` *(integer, optional, default: 1)*
+The provider mobile app (inside the technician app) uses these; they mirror the provider web panel and share its services.
+
+### Access, ids and errors
+- **Login**: `POST /api/v1/auth/login` with `"role": "provider"`. Providers cannot register from the app.
+- **Headers**: `Authorization: Bearer <TOKEN>`, `Accept: application/json` on every call.
+- **Who may call**: active provider accounts with a verified email and an admin-approved company. Otherwise `403` with a `code`:
+
+| `code` | Meaning | App behaviour |
+|---|---|---|
+| `not_provider` | Token belongs to another role | Sign out |
+| `account_deactivated` | Account switched off by admin | Sign out |
+| `provider_email_unverified` | Email not verified | Show "verify email on the web" screen |
+| `provider_pending_approval` | Awaiting admin approval | Show "awaiting approval" screen |
+
+```json
+{ "success": false, "code": "provider_pending_approval", "message": "Your provider account is awaiting admin approval." }
+```
+- **`{id}` in `/requests/{id}/...`** is the **service request id** or its **request number** (e.g. `SR-20260905-8812`, as sent in push `booking_id`). It is never the invitation id. Bookings the provider is not invited to, targeted by, or assigned to return `404`.
+- **Business refusals** return `422` (or `403`) with `success: false` and a `message`; validation errors use Laravel's standard `422` `errors` object.
+- **Lists** return `data` plus `meta: { current_page, last_page, total }`; pass `page` and optionally `per_page` (max 50).
+
+---
+
+### GET `/api/v1/provider/dashboard`
+- **Scenario**: Home screen figures.
 - **Success Response (`200 OK`)**:
 ```json
 {
   "success": true,
-  "message": "Incoming job requests retrieved.",
+  "message": "Provider dashboard retrieved.",
   "data": {
-    "current_page": 1,
-    "data": [
-      {
-        "id": 18,
-        "service_request_id": 12,
-        "provider_id": 8,
-        "provider_profile_id": 3,
-        "status": "sent",
-        "sent_at": "2026-09-05T00:00:00.000000Z",
-        "service_request": {
-          "id": 12,
-          "request_number": "SR-20260905-8812",
-          "description": "Kitchen sink pipe dripping heavily under the counter.",
-          "category": {
-            "id": 1,
-            "name": "Plumbing"
-          },
-          "customer": {
-            "id": 5,
-            "name": "Jane Doe",
-            "phone": "+15551234567"
-          }
-        }
-      }
-    ],
-    "last_page": 1,
-    "total": 1
+    "summary": {
+      "total_technicians": 3,
+      "active_bids": 0,
+      "won_jobs": 0,
+      "assigned_jobs": 1,
+      "completed_jobs": 12,
+      "total_net_earnings": 1840.5
+    },
+    "job_status_distribution": { "Assigned": 1, "Accepted": 0, "In Progress": 2, "Completed": 12 },
+    "earnings_trend": [ { "month": "Nov 2026", "gross": 2100.0, "fee": 210.0, "net": 1890.0 } ],
+    "incoming_requests": [ "…booking objects (see below), up to 6" ],
+    "recent_assignments": [ "…booking objects with `assignment`, up to 5" ]
   }
 }
 ```
 
 ---
 
-### POST `/api/v1/provider/requests/{requestId}/bid`
-- **Scenario**: Provider submits a price bid/proposal for an open service request.
-- **Headers**: `Authorization: Bearer <TOKEN>`, `Accept: application/json`
-- **Payload Schema**:
-  - `amount` *(number, required, min: 1)*: Proposed bid price.
-  - `estimated_duration` *(string, optional, max: 255)*: Estimated job duration (e.g. `'2 hours'`).
-  - `availability_date` *(string, optional, format: YYYY-MM-DD, after_or_equal: today)*: Availability date.
-  - `message` *(string, optional, max: 1000)*: Proposal message for customer.
-- **Request Example**:
+### GET `/api/v1/provider/requests`
+- **Scenario**: Requests tabs.
+- **Query Parameters**:
+  - `tab` *(optional, `incoming` | `accepted`, default `incoming`)*: `incoming` = invitations not yet acted on; `accepted` = selected/accepted or assigned.
+  - `status` *(optional, accepted tab)*: service request status filter (`selected`/`accepted` group awarded-like states).
+  - `search` *(optional)*: request number, description, address, customer name/phone/email, category or service name.
+- **Booking object** (used in lists and as the base of the detail):
 ```json
 {
-  "amount": 140.00,
-  "estimated_duration": "2 hours",
-  "availability_date": "2026-09-06",
-  "message": "We can dispatch a licensed plumber tomorrow morning."
+  "id": 12,
+  "request_number": "SR-20260905-8812",
+  "status": "invited",
+  "request_type": "broadcast",
+  "description": "Kitchen sink pipe dripping heavily under the counter.",
+  "address_line": "12 Market St",
+  "latitude": 12.9716,
+  "longitude": 77.5946,
+  "preferred_date": "2026-09-06",
+  "preferred_start_time": "09:00:00",
+  "preferred_end_time": "12:00:00",
+  "timezone": "Asia/Kolkata",
+  "category": { "id": 1, "name": "Plumbing" },
+  "sub_category": { "id": 4, "name": "Leaks" },
+  "service": { "id": 9, "name": "Pipe repair" },
+  "customer": { "id": 5, "name": "Jane Doe", "phone": "+15551234567", "email": "jane@example.com" },
+  "invitation": { "id": 18, "status": "sent", "sent_at": "2026-09-05T00:00:00+00:00", "expires_at": "2026-09-06T00:00:00+00:00" },
+  "assignment": { "id": 8, "status": "assigned", "assigned_at": "…", "technician": { "id": 15, "name": "Tom Tech", "phone": "…" } },
+  "can_assign_technician": false,
+  "assignment_unlock_date": "2026-09-06",
+  "created_at": "2026-09-05T00:00:00+00:00"
 }
 ```
-- **Success Response (`201 Created`)**:
-```json
-{
-  "success": true,
-  "message": "Bid submitted successfully.",
-  "data": {
-    "id": 4,
-    "service_request_id": 12,
-    "provider_id": 8,
-    "amount": 140.0,
-    "estimated_duration": "2 hours",
-    "availability_date": "2026-09-06",
-    "message": "We can dispatch a licensed plumber tomorrow morning.",
-    "status": "submitted",
-    "created_at": "2026-09-05T00:01:00.000000Z"
-  }
-}
-```
+`invitation` / `assignment` are `null` when there is none (`assignment` is only included on the accepted tab and detail). `can_assign_technician` is false until the booking's local date; `assignment_unlock_date` then says when it opens.
 
 ---
 
-### POST `/api/v1/provider/requests/{requestId}/assign-technician`
-- **Scenario**: Provider assigns an active technician employed by their organization to an awarded job request.
-- **Headers**: `Authorization: Bearer <TOKEN>`, `Accept: application/json`
-- **Payload Schema**:
-  - `technician_id` *(integer, required)*: User ID of active & approved technician belonging to provider.
-- **Request Example**:
+### GET `/api/v1/provider/requests/{id}`
+- **Scenario**: Request detail screen. Returns the booking object plus:
 ```json
 {
-  "technician_id": 15
+  "photos": ["https://…/storage/requests/a.jpg"],
+  "is_accepted": false,
+  "can_accept": true,
+  "assignable_technicians": [ "…technician objects (active + approved)" ],
+  "quote": { "id": 3, "labor_subtotal": 120.0, "material_subtotal": 0.0, "tax": 6.0, "discount": 0.0, "total": 126.0, "is_approved_by_provider": false, "items": [ … ] },
+  "inspections": [ { "id": 1, "technician": { "id": 15, "name": "Tom Tech" }, "technical_notes": "…", "estimated_labor_hours": 2.0, "estimated_material_cost": 30.0, "photos": [ "…" ], "created_at": "…" } ],
+  "progress_updates": [ { "id": 2, "technician": { … }, "progress_percentage": 100, "description": "Done", "photos": [ "…" ], "created_at": "…" } ],
+  "payment": {
+    "deposit_paid": 25.0,
+    "is_paid": true,
+    "invoice": { "id": 2, "invoice_number": "INV-000012", "status": "paid", "subtotal": 120.0, "tax": 6.0, "discount": 0.0, "tip_amount": 5.0, "total": 131.0 },
+    "settlement": { "gross_amount": 131.0, "platform_fee": 12.0, "net_amount": 119.0 }
+  }
 }
 ```
+`settlement` is the provider's earnings row for this booking (`null` until paid).
+
+---
+
+### POST `/api/v1/provider/requests/{id}/accept`
+- **Scenario**: Accept the invitation; the booking becomes `awarded` to this provider and the customer is notified (push + email).
+- **Payload**: *None*
+- **Success Response (`200 OK`)**: the request detail (as above) with `is_accepted: true`.
+- **Repeat calls** on an invitation already accepted are harmless (no repeat notifications).
+- **Errors**:
+  - `403`: the provider has no invitation on the booking.
+  - `422`: the invitation is closed (declined / expired / rejected), or the booking is cancelled or completed.
+  - `409`: another provider already has the booking (accepted it, was assigned it, or it was booked directly with them).
+- The detail's `can_accept` applies the same rules, so the app can hide the button instead of hitting these errors.
+
+---
+
+### POST `/api/v1/provider/requests/{id}/assign-technician`
+- **Scenario**: Assign (or reassign) one of the provider's active, approved technicians. The booking becomes `assigned`; customer and technician are notified.
+- **Payload**: `technician_id` *(integer, required)*: the technician's **user id** (`user_id` in the technician object).
 - **Success Response (`200 OK`)**:
 ```json
 {
   "success": true,
   "message": "Technician assigned successfully.",
+  "data": { "id": 8, "service_request_id": 12, "provider_id": 8, "technician_id": 15, "assigned_at": "…", "status": "assigned" }
+}
+```
+- **Errors** (`422`): assignment still locked (`unlock_date` included), or the technician is inactive / not in the provider's fleet:
+```json
+{ "success": false, "message": "Technician assignment is locked until the scheduled booking date (Sep 06, 2026).", "unlock_date": "2026-09-06" }
+```
+
+---
+
+### GET `/api/v1/provider/requests/{id}/technician-location`
+- **Scenario**: Live map of the assigned technician (poll while en route).
+- **Success Response (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Technician location retrieved.",
   "data": {
-    "id": 8,
-    "service_request_id": 12,
-    "provider_id": 8,
+    "assigned": true,
     "technician_id": 15,
-    "assigned_at": "2026-09-05T00:06:00.000000Z",
-    "status": "assigned",
-    "updated_at": "2026-09-05T00:06:00.000000Z",
-    "created_at": "2026-09-05T00:06:00.000000Z"
+    "technician_name": "Tom Tech",
+    "technician_email": "tom@example.com",
+    "technician_phone": "+15550001111",
+    "duty_status": "online",
+    "assignment_status": "Accepted",
+    "latitude": 12.95,
+    "longitude": 77.58,
+    "destination_latitude": 12.9716,
+    "destination_longitude": 77.5946,
+    "destination_address": "12 Market St",
+    "last_updated": "2 minutes ago"
   }
+}
+```
+With no technician assigned: `"data": { "assigned": false }`.
+
+---
+
+### GET `/api/v1/provider/requests/{id}/invoice/download`
+- **Scenario**: Invoice PDF. Returns `application/pdf` as an attachment; add `?inline=1` to display it.
+
+---
+
+### POST `/api/v1/provider/requests/{id}/bid`
+- **Scenario**: Marketplace bid (bidding is postponed in the current booking flow).
+- **Payload Schema**: `amount` *(number, required, min 1)*, `estimated_duration` *(string, optional)*, `availability_date` *(YYYY-MM-DD, optional, today or later)*, `message` *(string, optional, max 1000)*.
+- **Success Response (`201 Created`)**: the bid (`id`, `service_request_id`, `provider_id`, `amount`, `estimated_duration`, `availability_date`, `message`, `status`, `created_at`).
+
+---
+
+### POST `/api/v1/provider/quotes/{quoteId}/approve`
+- **Scenario**: Approve a technician's quotation so the customer can see and approve it. Only the quote's provider can approve (`404` otherwise).
+- **Success Response (`200 OK`)**: the quote (`QuoteResource`, with `items`) and `is_approved_by_provider: true`.
+
+---
+
+### PUT `/api/v1/provider/quotes/{quoteId}`
+- **Scenario**: Edit a quotation's lines, optionally approving it in the same step.
+- **Payload Schema**:
+  - `items` *(array, required, min 1)*: each `description` *(string)*, `type` *(`labor` | `material` | `additional_service`)*, `quantity` *(number ≥ 0.01)*, `unit_price` *(number ≥ 0)*.
+  - `tax_rate` *(number 0–1, optional, default 0.05)*, `discount` *(number, optional)*, `notes` *(string, optional)*, `approve` *(boolean, optional)*.
+- **Success Response (`200 OK`)**: the updated quote.
+
+---
+
+### Technicians
+`id` is the technician **profile** id (used by toggle-status); `user_id` is what assign-technician takes.
+```json
+{ "id": 4, "user_id": 15, "name": "Tom Tech", "email": "tom@example.com", "phone": "+15550001111", "qualification": "Plumber", "is_active": true, "is_approved": true, "duty_status": "off_duty", "last_location_at": null, "created_at": "…" }
+```
+- **GET `/api/v1/provider/technicians`**: the provider's fleet, paginated; `search` filters by name, email or phone.
+- **POST `/api/v1/provider/technicians`**: add a technician login. Payload: `name` *(required)*, `email` *(required, unique among technicians)*, `phone` *(optional, unique among technicians)*, `password` *(required, min 8)*, `qualification` *(optional)*. Returns `201` with the technician.
+- **POST `/api/v1/provider/technicians/{id}/toggle-status`**: switch the technician between active and inactive. Returns the technician.
+
+---
+
+### GET `/api/v1/provider/earnings`
+- **Scenario**: Earnings statement. Paid invoices of the provider's bookings are synced into the ledger on each call.
+- **Query Parameters**: `preset` *(`all` | `today` | `this_week` | `this_month` | `last_month`, default `all`)*; with `all`, optional `from_date` / `to_date` *(YYYY-MM-DD, provider-local dates)*; `search` *(request number or customer name)*.
+- **Success Response (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Earnings statement retrieved.",
+  "data": [
+    { "id": 2, "service_request_id": 12, "request_number": "SR-20260905-8812", "customer_name": "Jane Doe", "invoice_id": 2, "invoice_number": "INV-000012", "gross_amount": 131.0, "platform_fee": 12.0, "net_amount": 119.0, "created_at": "…" }
+  ],
+  "summary": { "preset": "all", "total_gross": 131.0, "total_platform_fee": 12.0, "total_net": 119.0, "total_paid_jobs": 1, "average_net_per_job": 119.0 },
+  "meta": { "current_page": 1, "last_page": 1, "total": 1 }
 }
 ```
 
 ---
 
-### GET `/api/v1/provider/earnings`
-- **Scenario**: Provider views earnings ledger showing gross revenue, platform fee deductions (based on provider's custom commission rate), and net payout per job.
-- **Headers**: `Authorization: Bearer <TOKEN>`, `Accept: application/json`
-- **Query Parameters**: `page` *(integer, optional, default: 1)*
-- **Success Response (`200 OK`)**:
+### Profile
+- **GET `/api/v1/provider/profile`**:
 ```json
 {
   "success": true,
-  "message": "Earnings ledger retrieved.",
+  "message": "Provider profile retrieved.",
   "data": {
-    "current_page": 1,
-    "data": [
-      {
-        "id": 2,
-        "provider_id": 8,
-        "service_request_id": 12,
-        "invoice_id": 2,
-        "gross_amount": "131.25",
-        "platform_fee": "13.13",
-        "net_amount": "118.12",
-        "created_at": "2026-09-05T00:06:00.000000Z",
-        "service_request": {
-          "id": 12,
-          "request_number": "SR-20260905-8812"
-        }
-      }
-    ],
-    "last_page": 1,
-    "total": 1
+    "id": 8, "name": "Ann Owner", "email": "ann@acme.test", "phone": "+15550002222", "avatar": null, "email_verified": true,
+    "company": { "company_name": "Acme Repairs", "business_registration": "REG-1", "address": "1 Main St", "service_radius_km": 25.0, "commission_percent": 10.0, "is_approved": true, "is_accepting_jobs": true }
   }
 }
 ```
+- **PUT `/api/v1/provider/profile`**: `name`, `email` *(unique among providers)*, `phone` *(optional)*, `company_name`, `business_registration` *(optional)*, `address`, `service_radius_km` *(1–500)*. Returns the profile.
+- **PUT `/api/v1/provider/profile/password`**: `current_password`, `password`, `password_confirmation`.
+
+---
+
+### GET `/api/v1/provider/support/bookings`
+- **Scenario**: Bookings to link from a support ticket (support chats themselves are Firestore documents).
+- **Success Response (`200 OK`)**: `data` is up to 25 `{ id, request_number, status, category, service, created_at }`.
 
 ---
 

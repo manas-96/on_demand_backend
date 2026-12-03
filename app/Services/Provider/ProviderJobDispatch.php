@@ -30,14 +30,41 @@ class ProviderJobDispatch
 
     /**
      * Accept an invitation: the provider is selected and the request is awarded to them.
+     * Accepting an invitation that is already accepted is a no-op (no repeat notifications).
+     *
+     * @throws ProviderActionException when the invitation is closed, the request is cancelled or completed,
+     *                                 or another provider already has the request.
      */
     public function accept(User $provider, ProviderJobRequest $jobRequest): ServiceRequest
     {
-        $serviceRequest = $jobRequest->serviceRequest;
+        if ($jobRequest->status === ProviderJobRequestStatus::Selected) {
+            return $jobRequest->serviceRequest;
+        }
 
-        DB::transaction(function () use ($jobRequest, $serviceRequest) {
+        if (in_array($jobRequest->status, [ProviderJobRequestStatus::Declined, ProviderJobRequestStatus::Expired, ProviderJobRequestStatus::Rejected], true)) {
+            throw new ProviderActionException('This invitation is no longer open.');
+        }
+
+        $serviceRequest = DB::transaction(function () use ($provider, $jobRequest) {
+            // Lock the booking so two providers accepting at once cannot both win it.
+            $serviceRequest = ServiceRequest::whereKey($jobRequest->service_request_id)->lockForUpdate()->firstOrFail();
+
+            if ($serviceRequest->status === ServiceRequestStatus::Cancelled) {
+                throw new ProviderActionException('This request has been cancelled by the customer.');
+            }
+
+            if ($serviceRequest->status === ServiceRequestStatus::Completed) {
+                throw new ProviderActionException('This request has already been completed.');
+            }
+
+            if ($this->isTakenByAnotherProvider($provider, $serviceRequest)) {
+                throw new ProviderActionException('This request has already been accepted by another provider.', 409);
+            }
+
             $jobRequest->update(['status' => ProviderJobRequestStatus::Selected]);
             $serviceRequest->update(['status' => ServiceRequestStatus::Awarded]);
+
+            return $serviceRequest;
         });
 
         $this->push->send(
@@ -135,5 +162,36 @@ class ProviderJobDispatch
         $this->email->sendTechnicianAssignedToTechnician($serviceRequest, $techProfile->user, $provider);
 
         return $assignment;
+    }
+
+    /**
+     * Whether the provider can accept now (what accept() would allow, without the lock).
+     */
+    public function canAccept(User $provider, ServiceRequest $serviceRequest, ?ProviderJobRequest $jobRequest): bool
+    {
+        return $jobRequest !== null
+            && in_array($jobRequest->status, [ProviderJobRequestStatus::Sent, ProviderJobRequestStatus::Viewed, ProviderJobRequestStatus::BidSubmitted], true)
+            && ! in_array($serviceRequest->status, [ServiceRequestStatus::Cancelled, ServiceRequestStatus::Completed], true)
+            && ! $this->isTakenByAnotherProvider($provider, $serviceRequest);
+    }
+
+    /**
+     * Whether the booking already belongs to a different provider: targeted at them, assigned by them,
+     * or their invitation was selected.
+     */
+    private function isTakenByAnotherProvider(User $provider, ServiceRequest $serviceRequest): bool
+    {
+        if ($serviceRequest->target_provider_id && $serviceRequest->target_provider_id !== $provider->id) {
+            return true;
+        }
+
+        if (JobAssignment::where('service_request_id', $serviceRequest->id)->where('provider_id', '!=', $provider->id)->exists()) {
+            return true;
+        }
+
+        return ProviderJobRequest::where('service_request_id', $serviceRequest->id)
+            ->where('provider_id', '!=', $provider->id)
+            ->where('status', ProviderJobRequestStatus::Selected)
+            ->exists();
     }
 }

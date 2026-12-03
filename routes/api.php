@@ -8,13 +8,21 @@ use App\Http\Controllers\Api\V1\Customer\CustomerCategoryController;
 use App\Http\Controllers\Api\V1\Customer\CustomerProviderController;
 use App\Http\Controllers\Api\V1\Customer\CustomerRequestController;
 use App\Http\Controllers\Api\V1\DeviceTokenController;
+use App\Http\Controllers\Api\V1\Provider\ProviderAccountController;
 use App\Http\Controllers\Api\V1\Provider\ProviderBidController;
+use App\Http\Controllers\Api\V1\Provider\ProviderDashboardController;
+use App\Http\Controllers\Api\V1\Provider\ProviderEarningController;
+use App\Http\Controllers\Api\V1\Provider\ProviderQuoteController;
+use App\Http\Controllers\Api\V1\Provider\ProviderRequestController;
+use App\Http\Controllers\Api\V1\Provider\ProviderSupportController;
+use App\Http\Controllers\Api\V1\Provider\ProviderTechnicianController;
 use App\Http\Controllers\Api\V1\StripeWebhookController;
 use App\Http\Controllers\Api\V1\Technician\TechnicianJobController;
 use App\Http\Controllers\Api\V1\UserNotificationController;
 use App\Http\Controllers\PrivacyPolicyController;
-use App\Http\Controllers\Provider\ProviderRequestController;
 use App\Http\Controllers\SupportController;
+use App\Http\Middleware\EnsureProviderIsOnboarded;
+use App\Http\Middleware\EnsureUserIsProvider;
 use App\Models\SystemSetting;
 use Illuminate\Support\Facades\Route;
 
@@ -109,15 +117,32 @@ Route::prefix('v1')->group(function () {
             Route::post('/requests/{id}/review', [CustomerRequestController::class, 'storeReview']);
         });
 
-        // Provider APIs
-        Route::prefix('provider')->group(function () {
-            Route::get('/requests', [ProviderBidController::class, 'incomingRequests']);
+        // Provider APIs (mobile provider app): approved, verified providers only. {id} is a service request id or request number.
+        Route::prefix('provider')->middleware([EnsureUserIsProvider::class, EnsureProviderIsOnboarded::class])->group(function () {
+            Route::get('/dashboard', [ProviderDashboardController::class, 'show']);
+
+            Route::get('/requests', [ProviderRequestController::class, 'index']);
+            Route::get('/requests/{id}', [ProviderRequestController::class, 'show']);
+            Route::post('/requests/{id}/accept', [ProviderRequestController::class, 'accept']);
+            Route::post('/requests/{id}/assign-technician', [ProviderRequestController::class, 'assignTechnician']);
+            Route::get('/requests/{id}/technician-location', [ProviderRequestController::class, 'technicianLocation']);
+            Route::get('/requests/{id}/invoice/download', [ProviderRequestController::class, 'downloadInvoice']);
             Route::post('/requests/{requestId}/bid', [ProviderBidController::class, 'submitBid']);
-            Route::post('/requests/{requestId}/assign-technician', [ProviderBidController::class, 'assignTechnician']);
-            Route::post('/quotes/{quoteId}/approve', [ProviderBidController::class, 'approveQuote']);
-            Route::put('/quotes/{quoteId}', [ProviderBidController::class, 'updateQuote']);
-            Route::get('/requests/{requestId}/invoice/download', [ProviderRequestController::class, 'downloadInvoice']);
-            Route::get('/earnings', [ProviderBidController::class, 'earnings']);
+
+            Route::post('/quotes/{quoteId}/approve', [ProviderQuoteController::class, 'approve']);
+            Route::put('/quotes/{quoteId}', [ProviderQuoteController::class, 'update']);
+
+            Route::get('/technicians', [ProviderTechnicianController::class, 'index']);
+            Route::post('/technicians', [ProviderTechnicianController::class, 'store']);
+            Route::post('/technicians/{id}/toggle-status', [ProviderTechnicianController::class, 'toggleStatus']);
+
+            Route::get('/earnings', [ProviderEarningController::class, 'index']);
+
+            Route::get('/profile', [ProviderAccountController::class, 'show']);
+            Route::put('/profile', [ProviderAccountController::class, 'update']);
+            Route::put('/profile/password', [ProviderAccountController::class, 'updatePassword']);
+
+            Route::get('/support/bookings', [ProviderSupportController::class, 'bookings']);
         });
 
         // Technician APIs
