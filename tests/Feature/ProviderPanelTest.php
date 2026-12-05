@@ -985,7 +985,7 @@ class ProviderPanelTest extends TestCase
     public function test_non_provider_cannot_access_provider_support(): void
     {
         $guestResponse = $this->get('/provider/support');
-        $guestResponse->assertRedirect('/login');
+        $guestResponse->assertRedirect('/partners/login');
 
         $customerResponse = $this->actingAs($this->customer)
             ->get('/provider/support');

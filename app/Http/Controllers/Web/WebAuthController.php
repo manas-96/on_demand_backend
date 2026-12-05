@@ -51,16 +51,19 @@ class WebAuthController extends Controller
         ];
 
         if (! Auth::attempt($panelCredentials, $request->boolean('remember'))) {
-            // Correct password but only customer/technician accounts: point them to the app.
-            $mobileOnly = User::where('email', $credentials['email'])
+            // Correct password but only a customer/technician account: say where that account signs in.
+            $otherRole = User::where('email', $credentials['email'])
                 ->whereIn('role', [UserRole::Customer->value, UserRole::Technician->value])
                 ->get()
-                ->contains(fn (User $account) => Hash::check($credentials['password'], $account->password));
+                ->first(fn (User $account) => Hash::check($credentials['password'], $account->password))
+                ?->role;
 
             return back()->withErrors([
-                'email' => $mobileOnly
-                    ? 'This web panel is for providers and admins. Please sign in with the Grab A Hand mobile app.'
-                    : 'The provided credentials do not match our records.',
+                'email' => match ($otherRole) {
+                    UserRole::Customer => 'This sign-in is for providers and admins. Customers log in on the customer login page.',
+                    UserRole::Technician => 'This web panel is for providers and admins. Please sign in with the Grab A Hand technician app.',
+                    default => 'The provided credentials do not match our records.',
+                },
             ])->onlyInput('email');
         }
 
@@ -94,6 +97,6 @@ class WebAuthController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect('/');
+        return redirect()->route('landing');
     }
 }

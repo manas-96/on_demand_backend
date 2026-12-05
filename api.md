@@ -11,8 +11,10 @@ Welcome to the official RESTful API documentation for the On-Demand Service Plat
    - [POST /api/v1/auth/login](#post-apiv1authlogin)
    - [GET /api/v1/auth/me](#get-apiv1authme)
    - [POST /api/v1/auth/logout](#post-apiv1authlogout)
+   - [POST /api/v1/firebase/token](#post-apiv1firebasetoken)
 3. [Customer APIs](#3-customer-apis)
    - [Public catalog (no login)](#public-catalog-no-login)
+   - [GET /api/v1/customer/providers](#get-apiv1customerproviders)
    - [GET /api/v1/customer/requests](#get-apiv1customerrequests)
    - [POST /api/v1/customer/requests](#post-apiv1customerrequests)
    - [GET /api/v1/customer/requests/{id}](#get-apiv1customerrequestsid)
@@ -180,6 +182,29 @@ Accept: application/json
 }
 ```
 
+### POST `/api/v1/firebase/token`
+- **Scenario**: Sign in to Firebase as the logged-in user before using Firestore (chat, support tickets, technician location). Call it after login and when the app starts with a saved login, then pass the token to `FirebaseAuth.instance.signInWithCustomToken(token)`. Sign out of Firebase on logout.
+- **Headers**: `Authorization: Bearer <TOKEN>`, `Accept: application/json`
+- **Payload**: *None*
+- **Success Response (`200 OK`)**:
+```json
+{
+  "success": true,
+  "message": "Firebase token issued.",
+  "data": {
+    "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "uid": "45",
+    "role": "customer",
+    "project_id": "on-demand-3834d",
+    "expires_in": 3600
+  }
+}
+```
+- `uid` is the backend user id as text, the same value stored in Firestore as `customer_id` / `sender_id`. Each role account (same email, different role) has its own id. In Firestore rules: `request.auth.uid`, `request.auth.token.role`, `request.auth.token.user_id`.
+- `token` must be exchanged within `expires_in` seconds. After sign-in the Firebase SDK keeps the session and refreshes it; request a new custom token only when signing in again.
+- **Errors**: `401` without a valid login; `403` `Your account is deactivated.`; `503` `Firebase sign-in is not available right now.` (service account missing on the server). Rate limit: 30 per minute.
+- **Web panels** use the same endpoint at `POST /firebase/token` with the browser session (send the CSRF token as `X-CSRF-TOKEN`).
+
 ---
 
 ## 3. Customer APIs
@@ -194,9 +219,48 @@ Guests can browse before signing in, so these read-only endpoints need **no toke
 | `GET /api/v1/customer/categories/{id}/subcategories` | Active subcategories (`?search=`) |
 | `GET /api/v1/customer/banners` | Active home banners |
 | `GET /api/v1/customer/videos` | Active promotional videos |
-| `GET /api/v1/customer/providers` | Approved providers: business name, address, map position (no email or phone) |
+| `GET /api/v1/customer/providers` | Approved providers near a location for a category; see [below](#get-apiv1customerproviders) |
 
 Every other `/customer/*` endpoint (bookings, addresses, payments, reviews) still requires `Authorization: Bearer <TOKEN>` and returns `401` without it.
+
+### GET `/api/v1/customer/providers`
+- **Scenario**: The request form lists the pros who can take the job at the chosen address, so the customer can book one directly (`request_type: "direct"`) or send the request to all of them (`broadcast`).
+- **Auth**: Public. When a customer token is sent, that customer's own provider company (same email) is left out, as it can't be booked.
+- **Query parameters** (all optional):
+  - `latitude`, `longitude`: with both, only providers whose service radius covers the point are returned, nearest first, with `distance` / `distance_km` / `eta`. Without them, `distance`, `distance_km` and `eta` are `null`.
+  - `category_id`, `sub_category_id`: only providers offering that category (its parent and sibling services count too). Send the ids, not the name.
+  - `service_id`: only providers offering that service (used when no category is sent).
+  - `radius` (km, 0.1–500): use this radius instead of each provider's own service radius.
+- Only approved providers that accept jobs and whose account is active are listed.
+- **Response `200`**:
+```json
+{
+  "success": true,
+  "message": "Active providers retrieved successfully.",
+  "data": [
+    {
+      "id": "PRV-3",
+      "provider_id": 3,
+      "user_id": 43,
+      "name": "Tarak Banerjee",
+      "company_name": "Ycrainx",
+      "address": "12 Park Street",
+      "rating": "4.5",
+      "reviews_count": 2,
+      "jobs_count": 2,
+      "distance": "Under 1 km away",
+      "distance_km": 0.4,
+      "eta": "~11 mins arrival",
+      "category": "Plumbing",
+      "latitude": 23.5047213,
+      "longitude": 87.3534635,
+      "service_radius_km": 25
+    }
+  ]
+}
+```
+- `user_id` is the provider's account id: send it as `target_provider_id` to book this provider directly. (`provider_id` is the provider profile id and is **not** accepted there.)
+- `rating` is the average review score with one decimal, or `null` when the provider has no reviews yet (show "New"). `reviews_count` counts reviews; `jobs_count` counts completed jobs.
 
 ### GET `/api/v1/customer/requests`
 - **Scenario**: Customer retrieves a paginated list of their own service requests.
@@ -251,7 +315,7 @@ Every other `/customer/*` endpoint (bookings, addresses, payments, reviews) stil
   - `service_category_id` *(integer, required)*: Valid category ID from `service_categories` table.
   - `service_id` *(integer, optional)*: Optional specific service ID.
   - `request_type` *(string, required)*: Must be `'broadcast'` or `'direct'`.
-  - `target_provider_id` *(integer, required_if: request_type=direct)*: Target provider user ID when direct.
+  - `target_provider_id` *(integer, required_if: request_type=direct)*: The chosen provider's `user_id` from [`GET /customer/providers`](#get-apiv1customerproviders). After the deposit is paid only that provider is invited; if they can no longer take jobs (e.g. no longer approved), the request goes to all matching providers instead.
   - `description` *(string, required, max: 2000)*: Detailed job requirements.
   - `address_line` *(string, required, max: 500)*: Customer location address line.
   - `latitude` *(number, required, between -90 and 90)*: Location latitude.

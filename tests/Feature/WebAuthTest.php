@@ -14,7 +14,7 @@ class WebAuthTest extends TestCase
 
     public function test_landing_page_is_accessible(): void
     {
-        $response = $this->get('/');
+        $response = $this->get('/partners');
         $response->assertStatus(200);
         $response->assertSee('Sign In to Portal');
     }
@@ -26,7 +26,7 @@ class WebAuthTest extends TestCase
             'role' => UserRole::Admin,
         ]);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/partners/login', [
             'email' => 'admin@example.com',
             'password' => 'password',
         ]);
@@ -50,7 +50,7 @@ class WebAuthTest extends TestCase
             'is_accepting_jobs' => true,
         ]);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/partners/login', [
             'email' => 'provider@example.com',
             'password' => 'password',
         ]);
@@ -65,7 +65,7 @@ class WebAuthTest extends TestCase
     {
         User::factory()->create(['email' => 'off@example.com', 'role' => UserRole::Admin, 'is_active' => false]);
 
-        $this->post('/login', ['email' => 'off@example.com', 'password' => 'password'])
+        $this->post('/partners/login', ['email' => 'off@example.com', 'password' => 'password'])
             ->assertSessionHasErrors(['email' => 'Your account has been deactivated. Please contact support.']);
 
         $this->assertGuest();
@@ -76,7 +76,7 @@ class WebAuthTest extends TestCase
         foreach ([UserRole::Customer, UserRole::Technician] as $role) {
             User::factory()->create(['email' => "{$role->value}@example.com", 'role' => $role]);
 
-            $this->post('/login', ['email' => "{$role->value}@example.com", 'password' => 'password'])
+            $this->post('/partners/login', ['email' => "{$role->value}@example.com", 'password' => 'password'])
                 ->assertSessionHasErrors('email');
 
             $this->assertGuest();
@@ -99,9 +99,9 @@ class WebAuthTest extends TestCase
         User::factory()->create(['email' => 'admin@example.com', 'role' => UserRole::Admin]);
 
         for ($i = 0; $i < 10; $i++) {
-            $this->post('/login', ['email' => 'admin@example.com', 'password' => 'wrong']);
+            $this->post('/partners/login', ['email' => 'admin@example.com', 'password' => 'wrong']);
         }
 
-        $this->post('/login', ['email' => 'admin@example.com', 'password' => 'wrong'])->assertStatus(429);
+        $this->post('/partners/login', ['email' => 'admin@example.com', 'password' => 'wrong'])->assertStatus(429);
     }
 }

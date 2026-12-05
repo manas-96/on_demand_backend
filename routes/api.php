@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\V1\Provider\ProviderTechnicianController;
 use App\Http\Controllers\Api\V1\StripeWebhookController;
 use App\Http\Controllers\Api\V1\Technician\TechnicianJobController;
 use App\Http\Controllers\Api\V1\UserNotificationController;
+use App\Http\Controllers\FirebaseTokenController;
 use App\Http\Controllers\PrivacyPolicyController;
 use App\Http\Controllers\SupportController;
 use App\Http\Middleware\EnsureProviderIsOnboarded;
@@ -86,6 +87,9 @@ Route::prefix('v1')->group(function () {
 
         // Chat / Firestore Push Notification Dispatcher
         Route::post('/chat/notify', [ChatNotificationController::class, 'notify']);
+
+        // Firebase Authentication custom token (sign in to Firestore as this user)
+        Route::post('/firebase/token', FirebaseTokenController::class)->middleware('throttle:30,1');
 
         // Admin Promotional Push Notification API
         Route::post('/admin/notifications/promotional', [AdminNotificationController::class, 'sendPromotionalApi']);

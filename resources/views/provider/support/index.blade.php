@@ -225,8 +225,7 @@
 </div>
 
 <!-- Firebase SDKs -->
-<script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore-compat.js"></script>
+<x-firebase-sign-in />
 
 <script>
     const currentProviderId = parseInt("{{ $provider->id }}");
@@ -548,7 +547,8 @@
         initTicketsSubscription();
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', async () => {
+        await window.firebaseSignedIn;
         initTicketsSubscription();
     });
 </script>
