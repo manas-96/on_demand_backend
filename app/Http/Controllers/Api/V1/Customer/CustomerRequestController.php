@@ -2,8 +2,6 @@
 
 namespace App\Http\Controllers\Api\V1\Customer;
 
-use App\Enums\JobAssignmentStatus;
-use App\Enums\NotificationType;
 use App\Enums\PaymentType;
 use App\Enums\ServiceRequestStatus;
 use App\Http\Controllers\Controller;
@@ -12,25 +10,24 @@ use App\Http\Resources\ProviderBidResource;
 use App\Http\Resources\QuoteResource;
 use App\Http\Resources\ServiceRequestResource;
 use App\Models\Invoice;
-use App\Models\JobStatusHistory;
 use App\Models\ProviderBid;
 use App\Models\Quote;
 use App\Models\Review;
 use App\Models\ServiceRequest;
 use App\Services\Bidding\BiddingService;
+use App\Services\Booking\BookingCancellationService;
 use App\Services\Booking\BookingRescheduleService;
-use App\Services\BusinessTime;
-use App\Services\EmailNotificationService;
+use App\Services\Booking\BookingReviewService;
+use App\Services\Booking\InvoicePdfService;
 use App\Services\Matching\ProviderMatchingService;
-use App\Services\Media\ImageUploadService;
 use App\Services\Payment\BookingPaymentService;
-use App\Services\PushNotificationService;
 use App\Services\Quote\QuoteService;
+use App\Services\ServiceRequestBooking;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 class CustomerRequestController extends Controller
@@ -40,7 +37,10 @@ class CustomerRequestController extends Controller
         protected BiddingService $biddingService,
         protected QuoteService $quoteService,
         protected BookingPaymentService $bookingPaymentService,
-        protected ImageUploadService $uploadService,
+        protected ServiceRequestBooking $serviceRequestBooking,
+        protected InvoicePdfService $invoicePdfService,
+        protected BookingCancellationService $cancellationService,
+        protected BookingReviewService $reviewService,
     ) {}
 
     /**
@@ -88,35 +88,13 @@ class CustomerRequestController extends Controller
     public function store(CreateServiceRequestForm $request): JsonResponse
     {
         $validated = $request->validated();
-        $validated['customer_id'] = $request->user()->id;
-        $validated['request_number'] = ServiceRequest::generateRequestNumber();
-        $validated['status'] = ServiceRequestStatus::PendingPayment;
-        // Customer's zone: explicit field, else the app's X-Timezone header, else the business zone.
-        $validated['timezone'] = BusinessTime::timezone($validated['timezone'] ?? null);
 
-        $serviceRequest = ServiceRequest::create($validated);
-
-        // Deposit is decided server-side; providers are only invited once it is paid.
-        $serviceRequest->update(['deposit_amount' => $this->bookingPaymentService->depositAmountFor($serviceRequest)]);
-
-        // Process uploaded file binaries or photo URL strings
-        if ($request->hasFile('photos')) {
-            $uploadedPaths = $this->uploadService->uploadMultiple($request->file('photos'), 'requests', 'public');
-            foreach ($uploadedPaths as $path) {
-                $serviceRequest->photos()->create(['file_path' => $path]);
-            }
-        } elseif (! empty($validated['photos']) && is_array($validated['photos'])) {
-            foreach ($validated['photos'] as $photoItem) {
-                if (is_string($photoItem) && trim($photoItem) !== '') {
-                    $str = trim($photoItem);
-                    // Filter out local device file paths (e.g. /data/user/0/... or /var/...)
-                    if (Str::startsWith($str, ['/data/', '/var/', 'data/', 'var/'])) {
-                        continue;
-                    }
-                    $serviceRequest->photos()->create(['file_path' => $str]);
-                }
-            }
-        }
+        $serviceRequest = $this->serviceRequestBooking->create(
+            $request->user(),
+            $validated,
+            $request->hasFile('photos') ? $request->file('photos') : [],
+            is_array($validated['photos'] ?? null) ? $validated['photos'] : [],
+        );
 
         return response()->json([
             'success' => true,
@@ -390,102 +368,8 @@ class CustomerRequestController extends Controller
     public function downloadInvoice(Request $request, string|int $id)
     {
         $serviceRequest = $this->findServiceRequestForUser($request, $id);
-        $serviceRequest->load([
-            'category',
-            'subCategory',
-            'service',
-            'customer',
-            'targetProvider',
-            'jobAssignments.technician',
-            'quotes.items',
-            'invoices.items',
-        ]);
-
-        $customer = $serviceRequest->customer;
-        $provider = $serviceRequest->targetProvider;
-        $technician = $serviceRequest->jobAssignments->first()?->technician;
-        $quote = $serviceRequest->quotes()->latest()->first();
-        $invoice = $serviceRequest->invoices()->latest()->first();
-
-        $invoiceNumber = $invoice?->invoice_number ?? 'INV-'.str_pad((string) $serviceRequest->id, 6, '0', STR_PAD_LEFT);
+        $pdf = $this->invoicePdfService->render($serviceRequest);
         $requestNumber = $serviceRequest->request_number ?? 'SR-'.$serviceRequest->id;
-
-        $items = [];
-        $subtotal = 0.0;
-        $tax = 0.0;
-        $discount = 0.0;
-        $total = 0.0;
-
-        if ($invoice && $invoice->items->isNotEmpty()) {
-            foreach ($invoice->items as $invItem) {
-                $amt = (float) $invItem->amount;
-                $items[] = [
-                    'description' => $invItem->description,
-                    'type' => 'Service',
-                    'unit_price' => $amt,
-                    'total_price' => $amt,
-                ];
-            }
-            $subtotal = (float) $invoice->subtotal;
-            $tax = (float) $invoice->tax;
-            $discount = (float) $invoice->discount;
-            $total = (float) $invoice->total;
-        } elseif ($quote && $quote->items->isNotEmpty()) {
-            foreach ($quote->items as $qItem) {
-                $items[] = [
-                    'description' => $qItem->description,
-                    'type' => $qItem->type ?? 'Service',
-                    'unit_price' => (float) $qItem->unit_price,
-                    'total_price' => (float) $qItem->total_price,
-                ];
-            }
-            $subtotal = (float) $quote->labor_subtotal + (float) $quote->material_subtotal;
-            $tax = (float) $quote->tax;
-            $discount = (float) $quote->discount;
-            $total = (float) $quote->total;
-        } else {
-            $basePrice = (float) ($serviceRequest->service?->base_price ?? 250.00);
-            $items[] = [
-                'description' => $serviceRequest->service?->name ?? $serviceRequest->description ?? 'Service Request Standard Package',
-                'type' => 'Service',
-                'unit_price' => $basePrice,
-                'total_price' => $basePrice,
-            ];
-            $subtotal = $basePrice;
-            $tax = round($subtotal * 0.05, 2);
-            $total = $subtotal + $tax;
-        }
-
-        $tipAmount = (float) ($invoice?->tip_amount ?? 0);
-        if ($invoice && (float) $invoice->total > 0) {
-            $total = (float) $invoice->total;
-        } else {
-            $total = round($subtotal + $tax - $discount + $tipAmount, 2);
-        }
-        $depositPaid = min($serviceRequest->depositPaidAmount(), $total);
-
-        $pdfData = [
-            'invoiceNumber' => $invoiceNumber,
-            'requestNumber' => $requestNumber,
-            'dateIssued' => BusinessTime::now($serviceRequest->localTimezone())->format('M d, Y'),
-            'customerName' => $customer?->name ?? 'Valued Customer',
-            'customerEmail' => $customer?->email ?? 'customer@example.com',
-            'customerPhone' => $customer?->phone ?? 'N/A',
-            'serviceAddress' => $serviceRequest->address_line ?? 'Customer Address',
-            'providerName' => $provider?->name ?? 'Grab A Hand Provider',
-            'technicianName' => $technician?->name ?? 'Assigned Technician',
-            'serviceTitle' => $serviceRequest->service?->name ?? $serviceRequest->description ?? 'On-Demand Service',
-            'categoryName' => $serviceRequest->category?->name ?? 'General Maintenance',
-            'items' => $items,
-            'subtotal' => $subtotal,
-            'tax' => $tax,
-            'discount' => $discount,
-            'tipAmount' => $tipAmount,
-            'total' => $total,
-            'depositPaid' => $depositPaid,
-        ];
-
-        $pdf = Pdf::loadView('invoices.pdf', $pdfData);
         $filename = "Invoice-{$requestNumber}.pdf";
 
         if ($request->boolean('inline') || $request->get('disposition') === 'inline') {
@@ -533,38 +417,15 @@ class CustomerRequestController extends Controller
         ]);
 
         $serviceRequest = $this->findServiceRequestForUser($request, $id);
-        $serviceRequest->load('jobAssignments.technician');
 
-        // Verify that service request is completed
-        $statusVal = is_string($serviceRequest->status)
-            ? $serviceRequest->status
-            : ($serviceRequest->status?->value ?? '');
-
-        if (strtolower($statusVal) !== 'completed') {
+        try {
+            $review = $this->reviewService->submit($serviceRequest, $request->user(), (int) $validated['rating'], $validated['comment'] ?? null);
+        } catch (ValidationException $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Reviews can only be submitted for completed service requests.',
+                'message' => collect($e->errors())->flatten()->first(),
             ], 422);
         }
-
-        $providerId = $serviceRequest->target_provider_id
-            ?? $serviceRequest->jobAssignments->first()?->provider_id
-            ?? $request->user()->id;
-
-        $technicianId = $serviceRequest->jobAssignments->first()?->technician_id;
-
-        $review = Review::updateOrCreate(
-            [
-                'service_request_id' => $serviceRequest->id,
-                'customer_id' => $request->user()->id,
-            ],
-            [
-                'provider_id' => $providerId,
-                'technician_id' => $technicianId,
-                'rating' => $validated['rating'],
-                'comment' => $validated['comment'] ?? null,
-            ]
-        );
 
         return response()->json([
             'success' => true,
@@ -623,92 +484,14 @@ class CustomerRequestController extends Controller
             ], 403);
         }
 
-        if ($serviceRequest->status === ServiceRequestStatus::Cancelled) {
+        try {
+            $this->cancellationService->cancel($serviceRequest, $request->user(), $request->input('reason'));
+        } catch (ValidationException $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Service request is already cancelled.',
+                'message' => collect($e->errors())->flatten()->first(),
             ], 422);
         }
-
-        if ($serviceRequest->status === ServiceRequestStatus::Completed) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Cannot cancel a completed service request.',
-            ], 422);
-        }
-
-        if ($serviceRequest->status === ServiceRequestStatus::InProgress) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Cannot cancel a service request that is already in progress. Please contact support.',
-            ], 422);
-        }
-
-        $oldStatus = $serviceRequest->status->value;
-
-        // Transition status to Cancelled
-        $serviceRequest->update(['status' => ServiceRequestStatus::Cancelled]);
-
-        // Decline any active/pending job assignments
-        $activeAssignment = $serviceRequest->jobAssignments
-            ->whereNotIn('status', [JobAssignmentStatus::Declined, JobAssignmentStatus::Completed])
-            ->first();
-
-        if ($activeAssignment) {
-            $activeAssignment->update(['status' => JobAssignmentStatus::Declined]);
-        }
-
-        // Record audit trail history
-        JobStatusHistory::create([
-            'service_request_id' => $serviceRequest->id,
-            'job_assignment_id' => $activeAssignment?->id,
-            'changed_by_type' => 'customer',
-            'changed_by_id' => $request->user()->id,
-            'old_status' => $oldStatus,
-            'new_status' => ServiceRequestStatus::Cancelled->value,
-            'reason' => $request->input('reason', 'Cancelled by customer'),
-        ]);
-
-        // Dispatch push notification to assigned provider if applicable
-        $targetProviderId = $serviceRequest->target_provider_id ?? $activeAssignment?->provider_id;
-        if ($targetProviderId) {
-            app(PushNotificationService::class)->send(
-                userId: $targetProviderId,
-                title: 'Booking Cancelled',
-                body: "Booking #{$serviceRequest->request_number} was cancelled by the customer.",
-                type: NotificationType::Booking->value,
-                data: [
-                    'type' => 'booking',
-                    'booking_id' => (string) $serviceRequest->request_number,
-                    'screen' => 'booking_details',
-                ],
-                eventId: $serviceRequest->request_number.'_cancelled_provider_'.now()->timestamp
-            );
-        }
-
-        // Dispatch push notification to assigned technician if applicable
-        $technicianId = $activeAssignment?->technician_id;
-        if ($technicianId) {
-            app(PushNotificationService::class)->send(
-                userId: $technicianId,
-                title: 'Booking Cancelled',
-                body: "Booking #{$serviceRequest->request_number} was cancelled by the customer.",
-                type: NotificationType::Booking->value,
-                data: [
-                    'type' => 'booking',
-                    'booking_id' => (string) $serviceRequest->request_number,
-                    'screen' => 'booking_details',
-                ],
-                eventId: $serviceRequest->request_number.'_cancelled_tech_'.now()->timestamp
-            );
-        }
-
-        // Dispatch email notification across all stakeholders (customer, provider, technician)
-        app(EmailNotificationService::class)->sendBookingCancelled(
-            $serviceRequest,
-            'customer',
-            $request->input('reason')
-        );
 
         return response()->json([
             'success' => true,

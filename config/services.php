@@ -36,7 +36,13 @@ return [
     ],
 
     'google' => [
-        'map_key' => env('GOOGLE_MAPS_API_KEY', 'AIzaSyCbb_HYYcDgCFtwhzn98boM5Fw_0W84Ze4'),
+        'map_key' => env('GOOGLE_MAPS_API_KEY'),
+        // Where the customer portal's map picker opens when the customer has no saved address yet.
+        'map_default_center' => [
+            'lat' => (float) env('MAP_DEFAULT_LAT', 39.8283),
+            'lng' => (float) env('MAP_DEFAULT_LNG', -98.5795),
+            'zoom' => (int) env('MAP_DEFAULT_ZOOM', 4),
+        ],
     ],
 
     'firebase' => [

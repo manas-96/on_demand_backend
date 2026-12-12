@@ -34,7 +34,7 @@ class EnsureUserIsAdmin
                 return response()->json(['success' => false, 'message' => 'Your account is deactivated.'], 403);
             }
 
-            return redirect()->route('login')->withErrors(['email' => 'Your account has been deactivated. Please contact support.']);
+            return redirect()->route('admin.login')->withErrors(['email' => 'Your account has been deactivated. Please contact support.']);
         }
 
         return $next($request);

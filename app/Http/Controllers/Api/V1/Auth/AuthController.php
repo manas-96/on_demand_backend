@@ -2,74 +2,61 @@
 
 namespace App\Http\Controllers\Api\V1\Auth;
 
+use App\Enums\EmailOtpCheck;
+use App\Enums\EmailOtpPurpose;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Resources\UserResource;
-use App\Models\EmailOtp;
 use App\Models\User;
-use App\Notifications\ResetPasswordOtpNotification;
-use App\Notifications\VerifyEmailOtpNotification;
+use App\Services\CustomerSignupLimit;
+use App\Services\EmailNotificationService;
+use App\Services\EmailOtpService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
 class AuthController extends Controller
 {
+    public function __construct(private EmailOtpService $emailOtps) {}
+
     /**
      * Register a new customer user and send email OTP.
      */
-    public function register(Request $request): JsonResponse
+    public function register(Request $request, CustomerSignupLimit $signupLimit): JsonResponse
     {
-        $requestedRole = in_array($request->input('role'), ['customer', 'provider', 'technician'], true)
-            ? $request->input('role')
-            : UserRole::Customer->value;
-
+        // Customers only: providers sign up at POST /api/v1/provider/register (with their documents), and
+        // technicians are added by their provider. Either would otherwise get an account with no profile.
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             // The same email/phone may be reused for a different role (separate account).
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->where('role', $requestedRole)],
-            'phone' => ['nullable', 'string', 'max:50', Rule::unique('users', 'phone')->where('role', $requestedRole)],
+            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->where('role', UserRole::Customer->value)],
+            'phone' => ['nullable', 'string', 'max:50', Rule::unique('users', 'phone')->where('role', UserRole::Customer->value)],
             'password' => ['required', 'string', Password::defaults(), 'confirmed'],
-            'role' => ['nullable', 'string', 'in:customer,provider,technician'],
+            'role' => ['nullable', 'string', Rule::in([UserRole::Customer->value])],
+        ], [
+            'role.in' => 'Only customers can sign up here. Providers register with POST /api/v1/provider/register; technicians are added by their provider.',
         ]);
 
-        $roleValue = $validated['role'] ?? UserRole::Customer->value;
+        if ($refusal = $signupLimit->refusal($request)) {
+            return response()->json(['success' => false, 'message' => $refusal], 429);
+        }
 
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
             'phone' => $validated['phone'] ?? null,
             'password' => Hash::make($validated['password']),
-            'role' => UserRole::from($roleValue),
+            'role' => UserRole::Customer,
             'is_active' => true,
             'email_verified_at' => null,
         ]);
 
-        $otp = (string) random_int(100000, 999999);
+        $signupLimit->recordSignup($request);
 
-        EmailOtp::forUser($user)->delete();
-
-        EmailOtp::create([
-            'email' => $user->email,
-            'role' => $user->role->value,
-            'otp' => $otp,
-            'attempts' => 0,
-            'expires_at' => now()->addMinutes(10),
-        ]);
-
-        if (app()->environment('local')) {
-            Log::info("Verification OTP for {$user->email}: {$otp}");
-        }
-
-        try {
-            $user->notify(new VerifyEmailOtpNotification($otp));
-        } catch (\Throwable $e) {
-            Log::error("Failed to send OTP email to {$user->email}: {$e->getMessage()}");
-        }
+        $this->emailOtps->send($user, EmailOtpPurpose::Verification);
 
         return response()->json([
             'success' => true,
@@ -101,39 +88,17 @@ class AuthController extends Controller
             ], 404);
         }
 
-        $otpRecord = EmailOtp::forUser($user)->first();
-
-        if (! $otpRecord || now()->isAfter($otpRecord->expires_at)) {
-            if ($otpRecord) {
-                $otpRecord->delete();
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Verification code has expired. Please request a new code.',
-            ], 422);
+        if ($failure = $this->otpFailureResponse($user, $validated['otp'])) {
+            return $failure;
         }
 
-        if ($otpRecord->attempts >= 5) {
-            $otpRecord->delete();
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Maximum verification attempts exceeded. Please request a new code.',
-            ], 429);
-        }
-
-        if ($otpRecord->otp !== $validated['otp']) {
-            $otpRecord->increment('attempts');
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid verification code. Please check and try again.',
-            ], 422);
-        }
-
-        $otpRecord->delete();
+        $wasUnverified = ! $user->hasVerifiedEmail();
         $user->markEmailAsVerified();
+
+        // A newly registered provider (app sign-up) is now ready for admin review, as on the web.
+        if ($wasUnverified && $user->providerProfile && ! $user->providerProfile->is_approved) {
+            app(EmailNotificationService::class)->sendProviderRegisteredToAdmins($user->providerProfile);
+        }
 
         $token = $user->createToken('mobile_device_token')->plainTextToken;
 
@@ -166,38 +131,11 @@ class AuthController extends Controller
             ], 404);
         }
 
-        $existing = EmailOtp::forUser($user)->first();
-
-        if ($existing && $existing->created_at && $existing->created_at->diffInSeconds(now()) < 60) {
-            $secondsRemaining = 60 - (int) $existing->created_at->diffInSeconds(now());
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Please wait '.$secondsRemaining.' seconds before requesting another code.',
-            ], 429);
+        if ($cooldown = $this->cooldownResponse($user)) {
+            return $cooldown;
         }
 
-        $otp = (string) random_int(100000, 999999);
-
-        EmailOtp::forUser($user)->delete();
-
-        EmailOtp::create([
-            'email' => $user->email,
-            'role' => $user->role->value,
-            'otp' => $otp,
-            'attempts' => 0,
-            'expires_at' => now()->addMinutes(10),
-        ]);
-
-        if (app()->environment('local')) {
-            Log::info("Resent verification OTP for {$user->email}: {$otp}");
-        }
-
-        try {
-            $user->notify(new VerifyEmailOtpNotification($otp));
-        } catch (\Throwable $e) {
-            Log::error("Failed to resend OTP email to {$user->email}: {$e->getMessage()}");
-        }
+        $this->emailOtps->send($user, EmailOtpPurpose::Verification);
 
         return response()->json([
             'success' => true,
@@ -256,27 +194,7 @@ class AuthController extends Controller
 
         // For Customer accounts, require 6-digit OTP verification on every login
         if ($user->role === UserRole::Customer) {
-            $otp = (string) random_int(100000, 999999);
-
-            EmailOtp::forUser($user)->delete();
-
-            EmailOtp::create([
-                'email' => $user->email,
-                'role' => $user->role->value,
-                'otp' => $otp,
-                'attempts' => 0,
-                'expires_at' => now()->addMinutes(10),
-            ]);
-
-            if (app()->environment('local')) {
-                Log::info("Login verification OTP for {$user->email}: {$otp}");
-            }
-
-            try {
-                $user->notify(new VerifyEmailOtpNotification($otp));
-            } catch (\Throwable $e) {
-                Log::error("Failed to send login OTP email to {$user->email}: {$e->getMessage()}");
-            }
+            $this->emailOtps->send($user, EmailOtpPurpose::Verification);
 
             return response()->json([
                 'success' => true,
@@ -352,38 +270,11 @@ class AuthController extends Controller
             ], 403);
         }
 
-        $existing = EmailOtp::forUser($user)->first();
-
-        if ($existing && $existing->created_at && $existing->created_at->diffInSeconds(now()) < 60) {
-            $secondsRemaining = 60 - (int) $existing->created_at->diffInSeconds(now());
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Please wait '.$secondsRemaining.' seconds before requesting another code.',
-            ], 429);
+        if ($cooldown = $this->cooldownResponse($user)) {
+            return $cooldown;
         }
 
-        $otp = (string) random_int(100000, 999999);
-
-        EmailOtp::forUser($user)->delete();
-
-        EmailOtp::create([
-            'email' => $user->email,
-            'role' => $user->role->value,
-            'otp' => $otp,
-            'attempts' => 0,
-            'expires_at' => now()->addMinutes(10),
-        ]);
-
-        if (app()->environment('local')) {
-            Log::info("Password reset OTP for {$user->email}: {$otp}");
-        }
-
-        try {
-            $user->notify(new ResetPasswordOtpNotification($otp));
-        } catch (\Throwable $e) {
-            Log::error("Failed to send password reset OTP email to {$user->email}: {$e->getMessage()}");
-        }
+        $this->emailOtps->send($user, EmailOtpPurpose::PasswordReset);
 
         return response()->json([
             'success' => true,
@@ -415,39 +306,10 @@ class AuthController extends Controller
             ], 404);
         }
 
-        $otpRecord = EmailOtp::forUser($user)->first();
-
-        if (! $otpRecord || now()->isAfter($otpRecord->expires_at)) {
-            if ($otpRecord) {
-                $otpRecord->delete();
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Verification code has expired. Please request a new code.',
-            ], 422);
+        if ($failure = $this->otpFailureResponse($user, $validated['otp'])) {
+            return $failure;
         }
 
-        if ($otpRecord->attempts >= 5) {
-            $otpRecord->delete();
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Maximum verification attempts exceeded. Please request a new code.',
-            ], 429);
-        }
-
-        if ($otpRecord->otp !== $validated['otp']) {
-            $otpRecord->increment('attempts');
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid verification code. Please check and try again.',
-            ], 422);
-        }
-
-        // OTP is valid - delete it and update password
-        $otpRecord->delete();
         $user->password = Hash::make($validated['password']);
         $user->save();
 
@@ -458,5 +320,39 @@ class AuthController extends Controller
             'success' => true,
             'message' => 'Password reset successfully. You can now log in with your new password.',
         ]);
+    }
+
+    /**
+     * Check the submitted code; returns the error response, or null when the code is valid.
+     */
+    private function otpFailureResponse(User $user, string $code): ?JsonResponse
+    {
+        $check = $this->emailOtps->check($user, $code);
+
+        if ($check === EmailOtpCheck::Valid) {
+            return null;
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => $check->message(),
+        ], $check === EmailOtpCheck::TooManyAttempts ? 429 : 422);
+    }
+
+    /**
+     * A 429 response while the resend cooldown is running, or null when a new code may be sent.
+     */
+    private function cooldownResponse(User $user): ?JsonResponse
+    {
+        $secondsRemaining = $this->emailOtps->secondsUntilResend($user);
+
+        if ($secondsRemaining === 0) {
+            return null;
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Please wait '.$secondsRemaining.' seconds before requesting another code.',
+        ], 429);
     }
 }

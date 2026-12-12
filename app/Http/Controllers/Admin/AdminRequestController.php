@@ -9,6 +9,7 @@ use App\Models\CustomerApproval;
 use App\Models\Invoice;
 use App\Models\JobAssignment;
 use App\Models\JobInspection;
+use App\Models\JobPartnerOffer;
 use App\Models\JobProgress;
 use App\Models\JobStatusHistory;
 use App\Models\ProviderBid;
@@ -114,7 +115,9 @@ class AdminRequestController extends Controller
 
         // Load lifecycle relationships separately
         $bids = ProviderBid::with(['provider.providerProfile', 'offers'])->where('service_request_id', $id)->get();
-        $assignment = JobAssignment::with(['provider.providerProfile', 'technician.technicianProfile'])->where('service_request_id', $id)->latest()->first();
+        $assignment = JobAssignment::with(['provider.providerProfile', 'technician.technicianProfile'])->where('service_request_id', $id)->primary()->latest()->first();
+        $crew = JobAssignment::with('technician')->where('service_request_id', $id)->helpers()->get();
+        $partnerOffers = JobPartnerOffer::with(['pro', 'company'])->where('service_request_id', $id)->latest('id')->get();
         $inspection = JobInspection::where('service_request_id', $id)->first();
         $quote = Quote::with('items')->where('service_request_id', $id)->first();
         $approvals = CustomerApproval::where('service_request_id', $id)->get();
@@ -132,6 +135,8 @@ class AdminRequestController extends Controller
             'serviceRequest',
             'bids',
             'assignment',
+            'crew',
+            'partnerOffers',
             'inspection',
             'quote',
             'approvals',
@@ -160,8 +165,8 @@ class AdminRequestController extends Controller
         ])->findOrFail($id);
 
         $customer = $serviceRequest->customer;
-        $provider = $serviceRequest->targetProvider ?? $serviceRequest->jobAssignments->first()?->provider;
-        $technician = $serviceRequest->jobAssignments->first()?->technician;
+        $provider = $serviceRequest->targetProvider ?? $serviceRequest->jobAssignments->firstWhere('is_primary', true)?->provider;
+        $technician = $serviceRequest->jobAssignments->firstWhere('is_primary', true)?->technician;
         $quote = $serviceRequest->quotes()->latest()->first();
         $invoice = $serviceRequest->invoices()->latest()->first();
 

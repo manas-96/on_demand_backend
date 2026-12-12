@@ -27,7 +27,7 @@ class AdminSettingTest extends TestCase
     {
         $response = $this->get(route('admin.settings.index'));
 
-        $response->assertRedirect(route('login'));
+        $response->assertRedirect(route('admin.login'));
     }
 
     public function test_admin_can_view_settings_page(): void

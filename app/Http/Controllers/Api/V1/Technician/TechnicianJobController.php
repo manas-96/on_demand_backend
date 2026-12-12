@@ -19,6 +19,7 @@ use App\Services\BusinessTime;
 use App\Services\EmailNotificationService;
 use App\Services\Invoice\InvoiceService;
 use App\Services\Media\ImageUploadService;
+use App\Services\Provider\PartnerOffers;
 use App\Services\PushNotificationService;
 use App\Services\Quote\QuoteService;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -41,7 +42,7 @@ class TechnicianJobController extends Controller
     public function myJobs(Request $request): JsonResponse
     {
         $technician = $request->user();
-        if (! $technician->isTechnician()) {
+        if (! $technician->canWorkJobs()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized actor.'], 403);
         }
 
@@ -54,8 +55,10 @@ class TechnicianJobController extends Controller
             'serviceRequest.quotes.items',
             'serviceRequest.invoices',
             'provider',
+            'serviceRequest.jobAssignments.technician',
         ])
-            ->where('technician_id', $technician->id);
+            ->where('technician_id', $technician->id)
+            ->where(fn ($q) => $q->where('is_primary', true)->orWhere('status', '!=', JobAssignmentStatus::Declined->value));
 
         $isOngoing = $request->boolean('ongoing') || $request->get('status') === 'ongoing';
 
@@ -154,6 +157,9 @@ class TechnicianJobController extends Controller
         $assignments = $query->orderBy('created_at', 'desc')->paginate($perPage);
 
         foreach ($assignments as $assignment) {
+            $assignment->setAttribute('crew', $this->crewOf($assignment, $technician->id));
+            $assignment->serviceRequest?->unsetRelation('jobAssignments');
+
             if ($assignment->serviceRequest && $assignment->serviceRequest->status === ServiceRequestStatus::InProgress && $assignment->status !== JobAssignmentStatus::Completed) {
                 if ($assignment->status !== JobAssignmentStatus::InProgress) {
                     $assignment->update(['status' => JobAssignmentStatus::InProgress]);
@@ -171,12 +177,57 @@ class TechnicianJobController extends Controller
     /**
      * Helper to find job assignment by ID, service_request_id, or request_number.
      */
+    /**
+     * Everyone on the job, the primary first, then helpers still on it.
+     *
+     * @return list<array{technician_id: int, name: ?string, phone: ?string, is_primary: bool, is_me: bool, status: ?string}>
+     */
+    private function crewOf(JobAssignment $assignment, int $viewerId): array
+    {
+        $members = $assignment->serviceRequest?->relationLoaded('jobAssignments')
+            ? $assignment->serviceRequest->jobAssignments
+            : JobAssignment::with('technician')->where('service_request_id', $assignment->service_request_id)->get();
+
+        return $members
+            ->filter(fn (JobAssignment $member) => $member->is_primary || $member->status !== JobAssignmentStatus::Declined)
+            ->sortBy([['is_primary', 'desc'], ['id', 'asc']])
+            ->map(fn (JobAssignment $member) => [
+                'technician_id' => $member->technician_id,
+                'name' => $member->technician?->name,
+                'phone' => $member->technician?->phone,
+                'is_primary' => (bool) $member->is_primary,
+                'is_me' => $member->technician_id === $viewerId,
+                'status' => $member->status?->value,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The assignment for actions only the primary technician may take (inspection, quote, completion).
+     */
+    protected function findLeadAssignment(Request $request, string|int $assignmentId): JobAssignment
+    {
+        $assignment = $this->findAssignment($request, $assignmentId);
+
+        if ($assignment->isHelper()) {
+            abort(response()->json([
+                'success' => false,
+                'message' => 'Only the primary technician can do this. You are helping on this job.',
+                'code' => 'crew_helper',
+            ], 403));
+        }
+
+        return $assignment;
+    }
+
     protected function findAssignment(Request $request, string|int $assignmentId): JobAssignment
     {
         $rawId = trim((string) $assignmentId);
         $cleanId = preg_replace('/[^0-9]/', '', $rawId);
 
         $assignment = JobAssignment::where('technician_id', $request->user()->id)
+            ->where(fn ($query) => $query->where('is_primary', true)->orWhere('status', '!=', JobAssignmentStatus::Declined->value))
             ->where(function ($query) use ($rawId, $cleanId) {
                 if ($rawId !== '' && is_numeric($rawId)) {
                     $query->where('id', (int) $rawId)
@@ -224,7 +275,7 @@ class TechnicianJobController extends Controller
     public function show(Request $request, string|int $assignmentId): JsonResponse
     {
         $technician = $request->user();
-        if (! $technician->isTechnician()) {
+        if (! $technician->canWorkJobs()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized actor.'], 403);
         }
 
@@ -259,6 +310,8 @@ class TechnicianJobController extends Controller
             $assignmentData['latest_quote'] = (new QuoteResource($latestQuote))->resolve();
         }
 
+        $assignmentData['crew'] = $this->crewOf($assignment, $request->user()->id);
+
         return response()->json([
             'success' => true,
             'message' => 'Job assignment details retrieved.',
@@ -278,7 +331,7 @@ class TechnicianJobController extends Controller
         ]);
 
         $serviceRequest = $assignment->serviceRequest;
-        if ($serviceRequest && $serviceRequest->customer_id) {
+        if ($serviceRequest && $serviceRequest->customer_id && ! $assignment->isHelper()) {
             app(PushNotificationService::class)->send(
                 userId: $serviceRequest->customer_id,
                 title: 'Job Accepted',
@@ -312,7 +365,7 @@ class TechnicianJobController extends Controller
         ]);
 
         $serviceRequest = $assignment->serviceRequest;
-        if ($serviceRequest && $serviceRequest->customer_id) {
+        if ($serviceRequest && $serviceRequest->customer_id && ! $assignment->isHelper()) {
             app(PushNotificationService::class)->send(
                 userId: $serviceRequest->customer_id,
                 title: 'Technician Arrived',
@@ -346,7 +399,7 @@ class TechnicianJobController extends Controller
             'photos' => ['nullable'],
         ]);
 
-        $assignment = $this->findAssignment($request, $assignmentId);
+        $assignment = $this->findLeadAssignment($request, $assignmentId);
 
         $photoPaths = [];
         if ($request->hasFile('photos')) {
@@ -430,7 +483,7 @@ class TechnicianJobController extends Controller
      */
     public function completeJob(Request $request, string|int $assignmentId): JsonResponse
     {
-        $assignment = $this->findAssignment($request, $assignmentId);
+        $assignment = $this->findLeadAssignment($request, $assignmentId);
 
         $photoPaths = [];
         if ($request->hasFile('photos')) {
@@ -455,6 +508,15 @@ class TechnicianJobController extends Controller
         $assignment->serviceRequest?->update([
             'status' => ServiceRequestStatus::Completed,
         ]);
+
+        if ($assignment->serviceRequest) {
+            app(PartnerOffers::class)->closeBooking($assignment->serviceRequest, cancelled: false);
+        }
+
+        // The crew finishes with the primary.
+        JobAssignment::where('service_request_id', $assignment->service_request_id)
+            ->helpers()
+            ->update(['status' => JobAssignmentStatus::Completed, 'completed_at' => now()]);
 
         // Issue the final invoice now so the customer can pay the remaining balance online.
         $completedRequest = $assignment->serviceRequest;
@@ -534,7 +596,7 @@ class TechnicianJobController extends Controller
         ]);
 
         $technician = $request->user();
-        $assignment = $this->findAssignment($request, $assignmentId);
+        $assignment = $this->findLeadAssignment($request, $assignmentId);
         $assignment->load(['serviceRequest.quotes', 'provider']);
 
         // Prevent duplicate pending quote creation
@@ -567,7 +629,10 @@ class TechnicianJobController extends Controller
 
         $assignment->update(['status' => JobAssignmentStatus::Inspecting]);
 
-        if ($provider) {
+        $isOwnJob = $provider && $provider->id === $technician->id;
+
+        // A provider quoting their own job has nothing to approve, so they get no "please approve" alert.
+        if ($provider && ! $isOwnJob) {
             try {
                 app(PushNotificationService::class)->send(
                     userId: $provider->id,
@@ -589,7 +654,9 @@ class TechnicianJobController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Quotation uploaded successfully. Sent to provider for approval.',
+            'message' => $isOwnJob
+                ? 'Quotation uploaded successfully. Sent to the customer for approval.'
+                : 'Quotation uploaded successfully. Sent to provider for approval.',
             'data' => new QuoteResource($quote->load('items')),
         ], 201);
     }
@@ -713,7 +780,7 @@ class TechnicianJobController extends Controller
         ]);
 
         $technician = $request->user();
-        if (! $technician->isTechnician()) {
+        if (! $technician->canWorkJobs()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized actor.'], 403);
         }
 
@@ -977,7 +1044,7 @@ class TechnicianJobController extends Controller
     public function getRatingSummary(Request $request): JsonResponse
     {
         $technician = $request->user();
-        if (! $technician->isTechnician()) {
+        if (! $technician->canWorkJobs()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized actor.'], 403);
         }
 

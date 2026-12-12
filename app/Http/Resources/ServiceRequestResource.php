@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Enums\InvoiceStatus;
+use App\Enums\JobAssignmentStatus;
 use App\Enums\ServiceRequestStatus;
 use App\Models\JobAssignment;
 use App\Models\Review;
@@ -29,7 +30,7 @@ class ServiceRequestResource extends JsonResource
             : 0.0;
 
         $firstAssignment = $this->relationLoaded('jobAssignments')
-            ? $this->jobAssignments->first()
+            ? ($this->jobAssignments->firstWhere('is_primary', true) ?? $this->jobAssignments->first())
             : ($this->relationLoaded('jobAssignment') ? $this->jobAssignment : null);
 
         $assignedTech = $firstAssignment?->technician;
@@ -170,6 +171,9 @@ class ServiceRequestResource extends JsonResource
             'address_line' => $this->address_line,
             'latitude' => (float) $this->latitude,
             'longitude' => (float) $this->longitude,
+            'is_for_other' => (bool) $this->is_for_other,
+            'contact_name' => $this->contact_name,
+            'contact_phone' => $this->contact_phone,
             'preferred_date' => $this->preferred_date?->toDateString(),
             'preferred_start_time' => $this->preferred_start_time,
             'preferred_end_time' => $this->preferred_end_time,
@@ -181,15 +185,22 @@ class ServiceRequestResource extends JsonResource
             'provider_id' => $assignedProv?->id ?? $approvedQuote?->provider_id ?? $firstAssignment?->provider_id ?? $this->target_provider_id,
             'provider_name' => $assignedProv?->name ?? ($this->relationLoaded('targetProvider') ? $this->targetProvider?->name : null),
             'company_name' => $companyName,
+            'provider_type' => $assignedProv?->providerProfile?->provider_type?->value,
             'provider_phone' => $assignedProv?->phone,
             'provider_rating' => $providerRating,
             'provider_completed_jobs' => $providerCompletedJobs > 0 ? "{$providerCompletedJobs} jobs" : '0 jobs',
             'provider_reviews_count' => $provReviewsCount,
             'technicians' => $techniciansList,
             'technician_id' => $assignedTech?->id ?? $firstAssignment?->technician_id,
-            'technician_name' => $assignedTech?->name ?? ($this->relationLoaded('jobAssignments') ? $this->jobAssignments->first()?->technician?->name : null),
+            'technician_name' => $assignedTech?->name ?? null,
             'technician_phone' => $assignedTech?->phone,
             'technician_status' => $firstAssignment?->status?->value,
+            'crew' => $this->relationLoaded('jobAssignments')
+                ? $this->jobAssignments
+                    ->filter(fn ($assignment) => ! $assignment->is_primary && $assignment->status !== JobAssignmentStatus::Declined)
+                    ->map(fn ($assignment) => ['id' => $assignment->technician_id, 'name' => $assignment->technician?->name])
+                    ->values()
+                : [],
             'technician_assigned_at' => $firstAssignment?->created_at?->toIso8601String(),
             'is_cancelled' => $this->status === ServiceRequestStatus::Cancelled,
             'can_chat_technician' => (bool) $canChatTechnician,

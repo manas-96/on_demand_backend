@@ -6,6 +6,8 @@
     $inputClass = 'w-full bg-slate-900 border border-slate-700 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition';
     $labelClass = 'block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2';
     $oldCategories = array_map('intval', (array) old('categories', []));
+    $providerType = old('provider_type', request('type') === 'individual' ? 'individual' : 'company');
+    $typeCard = 'flex cursor-pointer flex-col gap-1 rounded-xl border-2 border-slate-700 bg-slate-900 p-4 transition has-[:checked]:border-amber-400 has-[:checked]:bg-amber-400/5';
 @endphp
 
 @section('content')
@@ -27,21 +29,38 @@
                 </div>
             @endif
 
-            <form method="POST" action="{{ route('register.provider.post') }}" class="space-y-6" id="provider-registration-form">
+            <form method="POST" action="{{ route('register.provider.post') }}" enctype="multipart/form-data" class="space-y-6" id="provider-registration-form">
                 @csrf
 
-                <!-- Section 1: Business Details -->
-                <div class="space-y-4">
+                <!-- Provider type: a company with technicians, or an independent pro who does the jobs -->
+                <fieldset class="space-y-3">
+                    <legend class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-700/80 pb-2 w-full mb-3">How do you work?</legend>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <label class="{{ $typeCard }}">
+                            <input type="radio" name="provider_type" value="company" class="sr-only" @checked($providerType === 'company')>
+                            <span class="text-sm font-bold text-white">🏢 I'm a company with technicians</span>
+                            <span class="text-xs text-slate-400">Add your team, assign jobs to them, and track them in the field.</span>
+                        </label>
+                        <label class="{{ $typeCard }}">
+                            <input type="radio" name="provider_type" value="individual" class="sr-only" @checked($providerType === 'individual')>
+                            <span class="text-sm font-bold text-white">🧰 I work on my own</span>
+                            <span class="text-xs text-slate-400">Independent pro: you do every job yourself in the mobile app.</span>
+                        </label>
+                    </div>
+                </fieldset>
+
+                <!-- Section 1: Business Details (companies only) -->
+                <div class="space-y-4" data-provider-type="company">
                     <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-700/80 pb-2">1. Company & Business Profile</h3>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label for="company_name" class="{{ $labelClass }}">Company Name *</label>
-                            <input type="text" id="company_name" name="company_name" value="{{ old('company_name') }}" required placeholder="e.g. Apex Home Services" class="{{ $inputClass }}">
+                            <input type="text" id="company_name" name="company_name" value="{{ old('company_name') }}" required data-required-for="company" placeholder="e.g. Apex Home Services" class="{{ $inputClass }}">
                         </div>
 
                         <div>
-                            <label for="business_registration" class="{{ $labelClass }}">Business Registration #</label>
+                            <label for="business_registration" class="{{ $labelClass }}">Business Registration / EIN #</label>
                             <input type="text" id="business_registration" name="business_registration" value="{{ old('business_registration') }}" placeholder="e.g. REG-2026-0099" class="{{ $inputClass }}">
                         </div>
                     </div>
@@ -93,13 +112,13 @@
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label for="name" class="{{ $labelClass }}">Contact Name *</label>
+                            <label for="name" class="{{ $labelClass }}"><span data-provider-type="company">Contact Name *</span><span data-provider-type="individual">Your Full Name *</span></label>
                             <input type="text" id="name" name="name" value="{{ old('name') }}" required placeholder="e.g. Robert Smith" class="{{ $inputClass }}">
                         </div>
 
                         <div>
-                            <label for="phone" class="{{ $labelClass }}">Phone Number</label>
-                            <input type="text" id="phone" name="phone" value="{{ old('phone') }}" placeholder="e.g. +1 (555) 234-5678" class="{{ $inputClass }}">
+                            <label for="phone" class="{{ $labelClass }}">Phone Number<span data-provider-type="individual"> *</span></label>
+                            <input type="text" id="phone" name="phone" value="{{ old('phone') }}" data-required-for="individual" placeholder="e.g. +1 (555) 234-5678" class="{{ $inputClass }}">
                         </div>
                     </div>
 
@@ -171,6 +190,28 @@
                     </div>
                 @endif
 
+                <!-- Section 5: Verification documents (private; reviewed by our team) -->
+                <div class="space-y-4 pt-2">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-700/80 pb-2">5. Verification Documents *</h3>
+                    <p class="text-xs text-slate-400">Only our review team sees these. PDF or image, up to 10 MB each.@if ($errors->any()) <span class="text-amber-400">Please choose your files again.</span>@endif</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        @foreach (\App\Enums\ProviderDocumentType::cases() as $document)
+                            @php
+                                $neededBy = collect(\App\Enums\ProviderType::cases())->filter(fn ($type) => in_array($document, $type->requiredDocuments(), true))->map->value->implode(' ');
+                            @endphp
+                            <div data-provider-type="{{ $neededBy }}">
+                                <label for="{{ $document->field() }}" class="{{ $labelClass }}">{{ $document->label() }} *</label>
+                                <input type="file" id="{{ $document->field() }}" name="{{ $document->field() }}" data-required-for="{{ $neededBy }}" required
+                                       accept="{{ collect($document->allowedMimes())->map(fn ($ext) => '.'.$ext)->implode(',') }}"
+                                       class="w-full text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-2 file:text-slate-200">
+                                @if ($document === \App\Enums\ProviderDocumentType::Photo)
+                                    <p class="mt-1 text-[11px] text-slate-500">A clear photo of your face. Customers see who's coming.</p>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+
                 <!-- Submit -->
                 <div class="pt-4 border-t border-slate-700/80">
                     <button type="submit" class="w-full py-3.5 px-4 bg-gradient-to-r from-amber-400 to-yellow-500 hover:brightness-110 text-slate-950 font-bold rounded-xl shadow-lg shadow-amber-500/20 transition duration-200 text-sm">
@@ -185,6 +226,26 @@
             </div>
         </div>
     </div>
+
+<script>
+    // Company vs independent pro: show the fields and documents each type needs, and only require those.
+    (() => {
+        const form = document.getElementById('provider-registration-form');
+        const apply = () => {
+            const type = form.querySelector('input[name="provider_type"]:checked')?.value ?? 'company';
+            form.querySelectorAll('[data-provider-type]').forEach((el) => {
+                const visible = el.dataset.providerType.split(' ').includes(type);
+                el.hidden = !visible;
+                el.querySelectorAll('input, select, textarea').forEach((input) => { input.disabled = !visible; });
+            });
+            form.querySelectorAll('[data-required-for]').forEach((input) => {
+                input.required = input.dataset.requiredFor.split(' ').includes(type);
+            });
+        };
+        form.querySelectorAll('input[name="provider_type"]').forEach((radio) => radio.addEventListener('change', apply));
+        apply();
+    })();
+</script>
 @endsection
 
 @push('scripts')
@@ -285,5 +346,5 @@
         };
     })();
 </script>
-<script src="https://maps.googleapis.com/maps/api/js?key={{ config('services.google.map_key', env('GOOGLE_MAPS_API_KEY', 'AIzaSyCbb_HYYcDgCFtwhzn98boM5Fw_0W84Ze4')) }}&callback=initRegistrationMap&libraries=places" async defer></script>
+<script src="https://maps.googleapis.com/maps/api/js?key={{ config('services.google.map_key') }}&callback=initRegistrationMap&libraries=places" async defer></script>
 @endpush

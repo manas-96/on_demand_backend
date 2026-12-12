@@ -2,74 +2,82 @@
 
 namespace App\Http\Controllers\Provider;
 
+use App\Exceptions\ProviderActionException;
 use App\Http\Controllers\Controller;
-use App\Models\ProviderProfile;
+use App\Http\Requests\Provider\UpdateProviderPasswordRequest;
+use App\Http\Requests\Provider\UpdateProviderProfileRequest;
+use App\Http\Requests\Provider\UpgradeToCompanyRequest;
+use App\Services\Provider\ProviderAccount;
+use App\Services\Provider\ProviderRegistration;
+use App\Services\Provider\ProviderTechnicians;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 
 class ProviderAccountController extends Controller
 {
+    public function __construct(private ProviderAccount $account) {}
+
     public function show(Request $request): View
     {
         $user = $request->user();
-        $providerProfile = ProviderProfile::where('user_id', $user->id)->first();
+        $providerProfile = $this->account->profile($user);
         $activeTab = $request->get('tab', 'profile');
+        $doesJobs = $user->hasSelfTechnicianProfile();
 
-        return view('provider.profile.index', compact('user', 'providerProfile', 'activeTab'));
+        return view('provider.profile.index', compact('user', 'providerProfile', 'activeTab', 'doesJobs'));
     }
 
-    public function update(Request $request): RedirectResponse
+    public function update(UpdateProviderProfileRequest $request): RedirectResponse
     {
-        $user = $request->user();
-        $providerProfile = ProviderProfile::where('user_id', $user->id)->first();
-
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->where('role', $user->role->value)->ignore($user->id)],
-            'phone' => ['nullable', 'string', 'max:50', Rule::unique('users', 'phone')->where('role', $user->role->value)->ignore($user->id)],
-            'company_name' => ['required', 'string', 'max:255'],
-            'business_registration' => ['nullable', 'string', 'max:100'],
-            'address' => ['required', 'string', 'max:1000'],
-            'service_radius_km' => ['required', 'numeric', 'min:1', 'max:500'],
-        ]);
-
-        DB::transaction(function () use ($validated, $user, $providerProfile) {
-            $user->update([
-                'name' => $validated['name'],
-                'email' => $validated['email'],
-                'phone' => $validated['phone'] ?? null,
-            ]);
-
-            if ($providerProfile) {
-                $providerProfile->update([
-                    'company_name' => $validated['company_name'],
-                    'business_registration' => $validated['business_registration'] ?? null,
-                    'address' => $validated['address'],
-                    'service_radius_km' => $validated['service_radius_km'],
-                ]);
-            }
-        });
+        $this->account->update($request->user(), $request->validated());
 
         return back()->with('success', 'Company profile and account details updated successfully.');
     }
 
-    public function updatePassword(Request $request): RedirectResponse
+    public function updatePassword(UpdateProviderPasswordRequest $request): RedirectResponse
     {
-        $validated = $request->validate([
-            'current_password' => ['required', 'current_password'],
-            'password' => ['required', 'confirmed', Password::defaults()],
-        ]);
-
-        $request->user()->update([
-            'password' => Hash::make($validated['password']),
-        ]);
+        $this->account->updatePassword($request->user(), $request->validated('password'));
 
         return redirect()->route('provider.profile.show', ['tab' => 'password'])
             ->with('success', 'Password updated successfully.');
+    }
+
+    /**
+     * An independent pro starts hiring: switch the account to a company so they can add technicians.
+     */
+    public function upgradeToCompany(UpgradeToCompanyRequest $request, ProviderRegistration $registration): RedirectResponse
+    {
+        $registration->upgradeToCompany(
+            $request->user()->providerProfile,
+            $request->validated('company_name'),
+            $request->validated('business_registration'),
+            $request->documents(),
+        );
+
+        return redirect()->route('provider.technicians.index')
+            ->with('success', 'Your account is now a company. You can add technicians to your team.');
+    }
+
+    /**
+     * Switch "I also do jobs" on or off from the profile page.
+     */
+    public function updateSelfTechnician(Request $request, ProviderTechnicians $technicians): RedirectResponse
+    {
+        $validated = $request->validate(['enabled' => ['required', 'boolean']]);
+
+        try {
+            if ($validated['enabled']) {
+                $technicians->enableSelf($request->user());
+            } else {
+                $technicians->disableSelf($request->user());
+            }
+        } catch (ProviderActionException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', $validated['enabled']
+            ? 'You can now assign jobs to yourself and work them in the mobile app.'
+            : 'You will no longer be assigned jobs.');
     }
 }

@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\ProviderType;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Models\Payout;
+use App\Models\ProviderDocument;
 use App\Models\ProviderProfile;
 use App\Models\ProviderService;
 use App\Models\Service;
@@ -11,12 +14,16 @@ use App\Models\ServiceCategory;
 use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\Provider\ProviderPayouts;
+use App\Services\Provider\ProviderRegistration;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminProviderController extends Controller
 {
@@ -36,6 +43,10 @@ class AdminProviderController extends Controller
                             ->orWhere('phone', 'like', "%{$search}%");
                     });
             });
+        }
+
+        if ($request->filled('type') && ProviderType::tryFrom($request->input('type'))) {
+            $query->where('provider_type', $request->input('type'));
         }
 
         if ($request->filled('status')) {
@@ -148,9 +159,13 @@ class AdminProviderController extends Controller
 
     public function show(int $id): View
     {
-        $providerProfile = ProviderProfile::with(['user', 'technicians.user', 'providerServices.service.category.parent'])->findOrFail($id);
+        $providerProfile = ProviderProfile::with(['user', 'technicians.user', 'providerServices.service.category.parent', 'documents'])->findOrFail($id);
 
-        return view('admin.providers.show', compact('providerProfile'));
+        return view('admin.providers.show', [
+            'providerProfile' => $providerProfile,
+            'payoutBalance' => app(ProviderPayouts::class)->balance($providerProfile->user),
+            'recentPayouts' => Payout::where('payee_id', $providerProfile->user_id)->latest('id')->limit(5)->get(),
+        ]);
     }
 
     public function edit(int $id): View
@@ -234,10 +249,14 @@ class AdminProviderController extends Controller
             ->with('success', "Service Provider company '{$providerProfile->company_name}' updated successfully.");
     }
 
-    public function toggleApproval(int $id): RedirectResponse
+    public function toggleApproval(int $id, ProviderRegistration $registration): RedirectResponse
     {
         $profile = ProviderProfile::with('user')->findOrFail($id);
-        $profile->update(['is_approved' => ! $profile->is_approved]);
+
+        // Approving an independent pro also switches on their own technician profile.
+        $profile->is_approved
+            ? $profile->update(['is_approved' => false])
+            : $registration->approve($profile);
 
         $status = $profile->is_approved ? 'approved' : 'unapproved';
 
@@ -246,6 +265,21 @@ class AdminProviderController extends Controller
         }
 
         return back()->with('success', "Provider {$profile->company_name} is now {$status}.");
+    }
+
+    /**
+     * Stream a provider's uploaded verification document from private storage (admins only).
+     */
+    public function document(int $id, int $documentId): StreamedResponse
+    {
+        $document = ProviderDocument::where('provider_profile_id', $id)->findOrFail($documentId);
+
+        abort_unless(Storage::disk(ProviderDocument::DISK)->exists($document->file_path), 404);
+
+        return Storage::disk(ProviderDocument::DISK)->response($document->file_path, $document->original_name, [
+            'Content-Type' => $document->mime_type ?? 'application/octet-stream',
+            'X-Content-Type-Options' => 'nosniff',
+        ], 'inline');
     }
 
     public function toggleJobAcceptance(int $id): RedirectResponse

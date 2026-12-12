@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Enums\PayoutStatus;
 use App\Models\Banner;
+use App\Models\Payout;
 use App\Models\PromotionalVideo;
 use App\Models\ProviderProfile;
 use App\Models\RequestPhoto;
@@ -11,6 +13,7 @@ use App\Models\ServiceRequest;
 use App\Models\User;
 use App\Observers\RequestPhotoObserver;
 use App\Services\BusinessTime;
+use App\Services\CustomerAccountSummary;
 use App\Services\Payment\FakePaymentGateway;
 use App\Services\Payment\StripeGateway;
 use Illuminate\Support\Carbon;
@@ -64,10 +67,16 @@ class AppServiceProvider extends ServiceProvider
                     'categories' => ServiceCategory::parents()->count(),
                     'banners' => Banner::count(),
                     'videos' => PromotionalVideo::count(),
+                    'payouts_requested' => Payout::where('status', PayoutStatus::Requested)->count(),
                 ];
             });
 
             $view->with('sidebarCounts', $sidebarCounts);
+        });
+
+        // Every customer portal page gets the signed-in customer (null for guests and other roles).
+        View::composer('customer.*', function ($view) {
+            $view->with('customer', CustomerAccountSummary::for(auth()->user()));
         });
     }
 }

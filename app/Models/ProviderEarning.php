@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Services\Provider\PartnerOffers;
+use App\Services\Provider\ProviderPayouts;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -18,6 +20,17 @@ class ProviderEarning extends Model
         'platform_fee',
         'net_amount',
     ];
+
+    /**
+     * Every recorded job earning feeds the provider's payout balance.
+     */
+    protected static function booted(): void
+    {
+        static::saved(function (ProviderEarning $earning): void {
+            app(ProviderPayouts::class)->recordEarning($earning);
+            app(PartnerOffers::class)->settleJob($earning);
+        });
+    }
 
     protected function casts(): array
     {

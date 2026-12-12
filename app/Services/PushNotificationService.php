@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\DeviceToken;
 use App\Models\Notification;
 use App\Models\User;
-use Illuminate\Support\Facades\Cache;
+use App\Services\Firebase\GoogleAccessToken;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -199,81 +199,11 @@ class PushNotificationService
     }
 
     /**
-     * Retrieve Google Service Account OAuth2 Access Token for FCM HTTP v1.
+     * Retrieve Google Service Account OAuth2 Access Token for FCM HTTP v1 (and Firestore).
      */
     protected function getFcmAccessToken(): ?string
     {
-        $cachedToken = Cache::get('fcm_oauth2_access_token');
-        if ($cachedToken !== null && is_string($cachedToken)) {
-            return $cachedToken;
-        }
-
-        $credentialsPath = config('services.firebase.credentials');
-
-        if ($credentialsPath && ! str_starts_with($credentialsPath, '/') && ! str_starts_with($credentialsPath, '\\') && ! preg_match('#^[a-zA-Z]:#', $credentialsPath)) {
-            $credentialsPath = base_path($credentialsPath);
-        }
-
-        if (! $credentialsPath || ! file_exists($credentialsPath)) {
-            Log::warning('PushNotificationService: Service account credentials file missing.', ['path' => $credentialsPath]);
-
-            return null;
-        }
-
-        try {
-            $json = json_decode(file_get_contents($credentialsPath), true);
-            if (! is_array($json) || empty($json['private_key']) || empty($json['client_email'])) {
-                Log::warning('PushNotificationService: Invalid service account credentials JSON structure.');
-
-                return null;
-            }
-
-            $now = time();
-            $header = ['alg' => 'RS256', 'typ' => 'JWT'];
-            $claim = [
-                'iss' => $json['client_email'],
-                'scope' => 'https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/datastore',
-                'aud' => 'https://oauth2.googleapis.com/token',
-                'exp' => $now + 3600,
-                'iat' => $now,
-            ];
-
-            $base64UrlHeader = $this->base64UrlEncode(json_encode($header));
-            $base64UrlClaim = $this->base64UrlEncode(json_encode($claim));
-            $signatureInput = $base64UrlHeader.'.'.$base64UrlClaim;
-
-            $signature = '';
-            $success = openssl_sign($signatureInput, $signature, $json['private_key'], OPENSSL_ALGO_SHA256);
-            if (! $success) {
-                Log::error('PushNotificationService: openssl_sign failed for Firebase JWT.');
-
-                return null;
-            }
-
-            $jwt = $signatureInput.'.'.$this->base64UrlEncode($signature);
-
-            $response = Http::asForm()->post('https://oauth2.googleapis.com/token', [
-                'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-                'assertion' => $jwt,
-            ]);
-
-            if ($response->successful()) {
-                $token = $response->json('access_token');
-                if (! empty($token)) {
-                    Cache::put('fcm_oauth2_access_token', $token, 3300);
-
-                    return $token;
-                }
-            }
-
-            Log::error('PushNotificationService: OAuth2 token exchange failed.', ['body' => $response->body()]);
-
-            return null;
-        } catch (Throwable $e) {
-            Log::error('PushNotificationService: Failed to generate FCM access token.', ['error' => $e->getMessage()]);
-
-            return null;
-        }
+        return app(GoogleAccessToken::class)->get();
     }
 
     /**
@@ -321,7 +251,7 @@ class PushNotificationService
             // If token was expired or scope was stale, clear cache and retry once with a fresh token
             if ($response->status() === 401) {
                 Log::info('PushNotificationService: Firestore returned 401, refreshing cached access token.');
-                Cache::forget('fcm_oauth2_access_token');
+                app(GoogleAccessToken::class)->forget();
                 $freshToken = $this->getFcmAccessToken();
                 if ($freshToken) {
                     $retryResponse = Http::withToken($freshToken)
@@ -345,13 +275,5 @@ class PushNotificationService
 
             return false;
         }
-    }
-
-    /**
-     * Helper for Base64URL encoding.
-     */
-    protected function base64UrlEncode(string $data): string
-    {
-        return str_replace(['+', '/', '='], ['-', '_', ''], base64_encode($data));
     }
 }

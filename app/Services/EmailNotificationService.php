@@ -160,7 +160,7 @@ class EmailNotificationService
     {
         try {
             if (! $technician) {
-                $assignment = JobAssignment::where('service_request_id', $serviceRequest->id)->latest()->first();
+                $assignment = JobAssignment::where('service_request_id', $serviceRequest->id)->primary()->latest()->first();
                 $technician = $assignment?->technician;
             }
 
@@ -280,7 +280,7 @@ class EmailNotificationService
             }
 
             // Provider notification
-            $assignment = $serviceRequest->jobAssignments()->latest()->first() ?? $serviceRequest->jobAssignment;
+            $assignment = $serviceRequest->jobAssignments()->primary()->latest()->first();
             $provider = $assignment?->provider ?? $serviceRequest->targetProvider;
 
             if ($provider && ! empty($provider->email) && ($cancelledBy !== 'provider' || $provider->id !== $customer?->id)) {

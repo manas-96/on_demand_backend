@@ -10,3 +10,6 @@ APP_TIMEZONE and the MySQL session are UTC. Never hardcode a zone (no now('Asia/
 
 ## One account per (email, role); look users up with their role
 users are unique on (email, role) and (phone, role): one person can have a customer and a provider account with the same email. Never look a user up by email alone — use User::findForAuth($login, $role) (falls back to the customer account when no role is sent), and scope OTP rows with EmailOtp::forUser($user). Uniqueness validation must be Rule::unique('users', 'email'|'phone')->where('role', ...). Self-dealing is forbidden: ProviderMatchingService excludes provider companies whose owner email equals the customer's, and direct requests to them fail validation.
+
+## A booking has many job_assignments: read the primary, not latest()
+Crews: one primary assignment (is_primary true) plus helpers per booking. Anything that needs "the technician" (customer views, invoices, tips, emails, live location, reviews) must use ->primary() / ServiceRequest::jobAssignment(), never jobAssignments()->latest()->first() or ->first(): a helper added later has a higher id. Helpers use JobAssignment::helpers(); removed helpers are status declined. Lead-only technician actions (inspection, quote, complete) go through TechnicianJobController::findLeadAssignment.

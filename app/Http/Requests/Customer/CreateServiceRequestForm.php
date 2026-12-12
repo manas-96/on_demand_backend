@@ -51,13 +51,48 @@ class CreateServiceRequestForm extends FormRequest
             'address_line' => ['required', 'string', 'max:500'],
             'latitude' => ['required', 'numeric', 'between:-90,90'],
             'longitude' => ['required', 'numeric', 'between:-180,180'],
+            ...self::onSiteContactRules(),
             'preferred_date' => ['required', 'date', 'after_or_equal:today'],
             'preferred_start_time' => ['nullable', 'date_format:H:i'],
             'preferred_end_time' => ['nullable', 'date_format:H:i'],
             'priority' => ['nullable', 'string', 'in:low,normal,high,urgent'],
-            'timezone' => ['nullable', 'string', 'timezone:all'],
+            'timezone' => ['nullable', 'string', 'timezone:all_with_bc'],
             'photos' => ['nullable', 'array', 'max:10'],
             'photos.*' => ['nullable'],
         ];
+    }
+
+    /**
+     * Booking for someone else: that person's name and phone are required. Shared with the web portal form.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function onSiteContactRules(): array
+    {
+        return [
+            'is_for_other' => ['nullable', 'boolean'],
+            'contact_name' => ['nullable', 'required_if_accepted:is_for_other', 'string', 'max:120'],
+            'contact_phone' => ['nullable', 'required_if_accepted:is_for_other', 'string', 'regex:/^\+?[0-9\s\-()]{7,20}$/'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function onSiteContactMessages(): array
+    {
+        return [
+            'contact_name.required_if_accepted' => 'Enter the name of the person the pro will meet.',
+            'contact_phone.required_if_accepted' => 'Enter a phone number the pro can call on the day.',
+            'contact_phone.regex' => 'Enter a valid phone number.',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return self::onSiteContactMessages();
     }
 }

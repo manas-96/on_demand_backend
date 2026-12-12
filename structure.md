@@ -123,6 +123,14 @@ The provider bids for the job.
 
 The provider assigns one of its technicians to execute the accepted job.
 
+**Solo providers ("I also do jobs").** A provider may also work jobs themselves. Switching this on gives the provider a
+*self technician profile* (`technician_profiles.user_id = provider_id = the provider`): they appear in their own fleet as
+"You", can be assigned like any technician, and use the technician job API (`/api/v1/technician/*`) with their provider
+login. It is still two roles on one account: provider actions go through `/provider`, field work through `/technician`.
+A quote the provider writes for their own job is approved by them on creation (no separate provider-approval step).
+Switching off soft-deletes the self profile and is refused while jobs are still assigned to them; it can't be removed
+any other way. `is_active` on the profile keeps its usual meaning (available for assignment / on duty).
+
 ### Rule 4 — Admin is never a normal customer/provider/technician
 
 Admin authorization must be separate.
@@ -340,7 +348,30 @@ Additional service requests
 Completion
 ```
 
-The technician app must not expose provider-level financial/account administration.
+The technician app must not expose provider-level financial/account administration to technicians. The same app also
+signs in providers, who get the provider screens (backed by `/api/v1/provider`), and, when they also do jobs, the
+technician screens.
+
+## Provider types: company and independent pro
+
+```text
+provider_type = company     a business with technicians (may also do jobs itself: "I also do jobs")
+provider_type = individual  "Independent pro": one person who is both the provider and its only technician
+```
+
+Rules:
+
+```text
+both sign up on the web (/register/provider) or in the technician app (POST /api/v1/provider/register)
+both verify their email, then wait for admin approval (same commission: platform fee)
+company documents: government-issued photo ID, general liability insurance certificate (COI), business registration / EIN proof
+individual documents: government-issued photo ID, a photo of the person
+documents are private (local disk); only admins open them, from the provider page
+approving an individual switches on their own technician profile; it cannot be switched off
+an individual cannot add technicians; they may switch to company (upload COI + business registration), keeping jobs and earnings
+an individual is listed to customers under their own name, with an "Independent pro" badge
+a technician on a company's team cannot register as an individual, and a company cannot add someone registered as an individual
+```
 
 ---
 
@@ -382,6 +413,27 @@ SR-20260903-000001
 Database IDs are internal.
 
 Public request numbers are customer-facing identifiers.
+
+## Booking for someone else
+
+A customer can book a service for another person (a parent, a tenant):
+
+```text
+is_for_other = true
+contact_name, contact_phone = the person on site (required)
+```
+
+Rules:
+
+```text
+customer_id stays the booker: they approve quotes and additional charges, pay deposit and balance, chat and review
+the on-site person has no account and takes no in-app action
+technician/provider call contact_phone on the day
+when is_for_other = false the booker's own name/phone are copied into contact_name/contact_phone
+contact fields are a snapshot: later profile edits do not change an existing booking
+```
+
+The address is the job site (often picked on the map in the app), not the booker's own address.
 
 ---
 
@@ -782,6 +834,33 @@ technician.provider_id == assigned_provider.id
 ```
 
 This rule is mandatory.
+
+## Crews (implemented)
+
+```text
+job_assignments.is_primary: one primary per booking, any number of helpers (is_primary false)
+primary: leads the job, the only one who inspects, quotes and completes; the customer sees this technician
+helpers: same provider's technicians; see the job, accept, check in, post progress
+provider adds/removes helpers after a primary exists, until the job is completed or cancelled
+removing a helper = status declined; promoting a helper to primary deletes the helper row
+complete: helpers complete with the primary; cancel: the whole crew is declined
+single-technician reads (customer, invoices, tips, emails, location) always use the primary
+```
+
+## Partner jobs (implemented)
+
+```text
+company offers a job to independent pros: fixed fee, call-out fee, role (lead or helper), expiry (1-72h)
+offers sent together share a slot; first pro to accept is assigned automatically; the rest are superseded
+the assignment stays under the company (provider_id = company, technician_id = pro, partner_offer_id set)
+customer pays Grab A Hand → company earning → ledger: pro +fee (+tip if lead), company −fee (−tip)
+no second commission; balances follow the normal 7-day hold and payout flow
+pro taken off after arriving (replaced, removed, booking cancelled) → call-out fee instead of the fee
+booking completed or cancelled → open offers withdrawn
+refunds/disputes are handled by admin adjustments, company first (no automatic clawback from the pro)
+```
+
+Logic: `App\Services\Provider\PartnerOffers`.
 
 ---
 
@@ -1240,6 +1319,23 @@ tip
 ```
 
 Use immutable transaction records where possible.
+
+## Payouts (implemented)
+
+```text
+customer pays Grab A Hand (deposit at booking, balance after the job)
+each paid job's provider_earnings row adds a ledger_entries row (type job_earning, +net amount) for that provider
+entries are pending for 7 days (refunds/disputes), then available
+provider requests the WHOLE available balance (minimum $25; one open request at a time)
+  needs a payout account: bank account, PayPal or Zelle (stored encrypted)
+  changing an existing payout account pauses requests for 48 hours and emails the provider
+admin sends the money outside the app, then marks the payout paid (date + reference) or rejects it (reason)
+  reject: the entries go back to the available balance
+admin adjustments: signed entries with a reason, available at once; a negative balance is recovered from later earnings
+balances are always computed from ledger_entries; never store a balance column
+```
+
+Company employees (technicians) are paid by their company, never through this ledger. Logic: `App\Services\Provider\ProviderPayouts`.
 
 ---
 

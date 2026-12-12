@@ -56,7 +56,7 @@
                                     {{ strtoupper(substr($technician->user->name ?? 'T', 0, 1)) }}
                                 </div>
                                 <div>
-                                    <div class="font-bold text-white">{{ $technician->user->name }}</div>
+                                    <div class="font-bold text-white">{{ $technician->user->name }}@if($technician->user_id === $technician->provider_id) <span class="ml-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 text-[10px] font-bold uppercase tracking-wider">You</span>@endif</div>
                                     <div class="text-xs text-slate-400">{{ $technician->user->email }}</div>
                                 </div>
                             </td>

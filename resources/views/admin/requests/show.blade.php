@@ -115,6 +115,12 @@
                 <div>
                     <span class="text-slate-500 block">4. Technician Dispatch</span>
                     <strong class="text-white">{{ $assignment?->technician?->name ?? 'Unassigned' }}</strong>
+                    @if(($crew ?? collect())->isNotEmpty())
+                        <span class="block text-[11px] text-slate-400">+ {{ $crew->pluck('technician.name')->filter()->join(', ') }} (helpers)</span>
+                    @endif
+                    @foreach(($partnerOffers ?? collect())->where('status', \App\Enums\PartnerOfferStatus::Accepted) as $offer)
+                        <span class="block text-[11px] text-emerald-400">Partner: {{ $offer->pro?->name }} ({{ $offer->roleLabel() }}, ${{ number_format((float) $offer->fee, 2) }})</span>
+                    @endforeach
                 </div>
                 <span class="text-[10px] {{ $assignmentTime ? 'text-slate-400 font-mono' : 'text-slate-600 italic' }} block">{{ $assignmentTime ? $assignmentTime->format('M d, Y H:i') : 'Pending' }}</span>
             </div>
@@ -186,6 +192,9 @@
                 <div><span class="text-slate-500">Category:</span> <strong class="text-white">{{ $serviceRequest->category?->name ?? $serviceRequest->service?->name ?? 'General Service' }}</strong></div>
                 <div><span class="text-slate-500">Sub Category:</span> <strong class="text-slate-300">{{ $serviceRequest->subCategory?->name ?? 'N/A' }}</strong></div>
                 <div><span class="text-slate-500">Customer:</span> <strong class="text-white">{{ $serviceRequest->customer?->name ?? 'N/A' }}</strong> ({{ $serviceRequest->customer?->email ?? 'N/A' }})</div>
+                @if($serviceRequest->contact_phone)
+                    <div><span class="text-slate-500">On-Site Contact:</span> <strong class="text-white">{{ $serviceRequest->contact_name }}</strong> ({{ $serviceRequest->contact_phone }})@if($serviceRequest->is_for_other) <span class="ml-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[10px] font-bold uppercase">Booked for someone else</span>@endif</div>
+                @endif
                 <div><span class="text-slate-500">Address Line:</span> <span class="text-slate-300">{{ $serviceRequest->address_line }}</span></div>
                 <div><span class="text-slate-500">GPS Coordinates:</span> <span class="text-slate-400">Lat: {{ $serviceRequest->latitude }}, Lng: {{ $serviceRequest->longitude }}</span></div>
             </div>

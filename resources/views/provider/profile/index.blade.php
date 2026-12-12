@@ -74,6 +74,9 @@
                 @csrf
                 @method('PUT')
 
+                @if ($providerProfile?->isIndividual())
+                    <p class="text-xs text-slate-400">You're an <span class="font-semibold text-sky-400">independent pro</span>: customers see you under your own name.</p>
+                @else
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label for="company_name" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Company Name *</label>
@@ -87,6 +90,7 @@
                                class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
                     </div>
                 </div>
+                @endif
 
                 <div>
                     <label for="address" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Street Address *</label>
@@ -131,6 +135,63 @@
                 </div>
             </form>
         </div>
+
+        @if ($providerProfile?->isIndividual())
+        <!-- Independent pro: always does their own jobs; can switch to a company to hire technicians -->
+        <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 md:p-8 backdrop-blur-xl space-y-4">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">Start Hiring? Switch to a Company</h2>
+            <p class="text-sm text-slate-300">
+                As an independent pro you do every job yourself in the mobile app. If you start hiring technicians, switch to a company account.
+                You keep your jobs, earnings and reviews, and you can still do jobs yourself.
+            </p>
+            <form method="POST" action="{{ route('provider.profile.upgrade-to-company') }}" enctype="multipart/form-data" class="space-y-4">
+                @csrf
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label for="upgrade_company_name" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Company Name *</label>
+                        <input type="text" id="upgrade_company_name" name="company_name" value="{{ old('company_name') }}" required maxlength="255" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
+                    </div>
+                    <div>
+                        <label for="upgrade_business_registration" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Business Registration / EIN #</label>
+                        <input type="text" id="upgrade_business_registration" name="business_registration" value="{{ old('business_registration') }}" maxlength="100" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
+                    </div>
+                    @foreach (\App\Http\Requests\Provider\UpgradeToCompanyRequest::DOCUMENTS as $document)
+                        <div>
+                            <label for="upgrade_{{ $document->field() }}" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">{{ $document->label() }} *</label>
+                            <input type="file" id="upgrade_{{ $document->field() }}" name="{{ $document->field() }}" required accept=".pdf,.jpg,.jpeg,.png,.webp"
+                                   class="w-full text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:text-slate-200">
+                        </div>
+                    @endforeach
+                </div>
+                <p class="text-xs text-slate-500">PDF or image, up to 10 MB each. Your photo ID is already on file.</p>
+                <button type="submit" class="px-6 py-2.5 rounded-xl text-sm font-bold bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/20 hover:brightness-110 transition">
+                    Switch to Company Account
+                </button>
+            </form>
+        </div>
+        @else
+        <!-- "I also do jobs" (self technician) -->
+        <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 md:p-8 backdrop-blur-xl space-y-4">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">I Also Do Jobs</h2>
+
+            <p class="text-sm text-slate-300">
+                @if($doesJobs)
+                    You appear in your technician list as <span class="font-semibold text-white">You</span>. Assign jobs to yourself and work them in the mobile app with this same login.
+                @else
+                    Turn this on if you do jobs yourself. You will appear in your own technician list, can assign jobs to yourself, and can work them in the mobile app with this same login.
+                @endif
+            </p>
+
+            <form method="POST" action="{{ route('provider.profile.self-technician') }}">
+                @csrf
+                @method('PUT')
+                <input type="hidden" name="enabled" value="{{ $doesJobs ? 0 : 1 }}">
+                <button type="submit" class="px-6 py-2.5 rounded-xl text-sm font-bold transition {{ $doesJobs ? 'bg-slate-800 text-slate-200 hover:bg-slate-700' : 'bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/20 hover:brightness-110' }}">
+                    {{ $doesJobs ? 'Stop Doing Jobs Myself' : 'Turn On: I Also Do Jobs' }}
+                </button>
+            </form>
+        </div>
+        @endif
     @endif
 </div>
 @endsection
