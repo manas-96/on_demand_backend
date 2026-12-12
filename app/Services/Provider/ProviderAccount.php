@@ -18,7 +18,7 @@ class ProviderAccount
     }
 
     /**
-     * @param  array{name: string, email: string, phone?: ?string, company_name: string, business_registration?: ?string, address: string, service_radius_km: numeric}  $attributes
+     * @param  array{name: string, email: string, phone?: ?string, company_name?: ?string, business_registration?: ?string, address: string, service_radius_km: numeric}  $attributes
      */
     public function update(User $provider, array $attributes): void
     {
@@ -32,7 +32,8 @@ class ProviderAccount
             ]);
 
             $providerProfile?->update([
-                'company_name' => $attributes['company_name'],
+                // An independent pro is shown to customers under their own name.
+                'company_name' => $providerProfile->isIndividual() ? $attributes['name'] : $attributes['company_name'],
                 'business_registration' => $attributes['business_registration'] ?? null,
                 'address' => $attributes['address'],
                 'service_radius_km' => $attributes['service_radius_km'],

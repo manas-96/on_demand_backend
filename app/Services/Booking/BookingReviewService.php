@@ -23,7 +23,7 @@ class BookingReviewService
             throw ValidationException::withMessages(['rating' => 'Reviews can only be submitted for completed service requests.']);
         }
 
-        $assignment = $serviceRequest->jobAssignments()->oldest()->first();
+        $assignment = $serviceRequest->jobAssignments()->primary()->oldest()->first();
 
         return Review::updateOrCreate(
             [

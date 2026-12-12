@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Web;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\User;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -15,56 +14,71 @@ use Illuminate\View\View;
 class WebAuthController extends Controller
 {
     /**
-     * Display landing page with login option.
+     * Provider sign-in page (the partners landing). Admins have their own page: admin.login.
      */
     public function landing(): View|RedirectResponse
     {
-        if (Auth::check()) {
-            $user = Auth::user();
+        $user = Auth::user();
 
-            return $user->isAdmin()
-                ? redirect()->route('admin.dashboard')
-                : redirect()->route('provider.dashboard');
+        if ($user?->isProvider()) {
+            return redirect()->route('provider.dashboard');
+        }
+
+        if ($user?->isAdmin()) {
+            return redirect()->route('admin.dashboard');
         }
 
         return view('landing');
     }
 
     /**
-     * Handle web login form submission and role-based redirect.
+     * Admin sign-in page.
+     */
+    public function showAdminLogin(): View|RedirectResponse
+    {
+        if (Auth::user()?->isAdmin()) {
+            return redirect()->route('admin.dashboard');
+        }
+
+        return view('auth.admin-login');
+    }
+
+    /**
+     * Provider sign-in: only provider accounts.
      */
     public function login(Request $request): RedirectResponse
+    {
+        return $this->signIn($request, UserRole::Provider);
+    }
+
+    /**
+     * Admin sign-in: only admin accounts.
+     */
+    public function adminLogin(Request $request): RedirectResponse
+    {
+        return $this->signIn($request, UserRole::Admin);
+    }
+
+    /**
+     * Sign in the account of exactly this role (one email can hold one account per role). The provider and
+     * admin panels each have their own page, so neither page opens the other's account.
+     */
+    private function signIn(Request $request, UserRole $role): RedirectResponse
     {
         $credentials = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
         ]);
 
-        // One email can have several accounts (one per role); the web panel only signs in admin or provider
-        // accounts, preferring admin when both exist.
-        $panelCredentials = [
+        $attempt = [
             'email' => $credentials['email'],
             'password' => $credentials['password'],
-            fn (Builder $query) => $query
-                ->whereIn('role', [UserRole::Admin->value, UserRole::Provider->value])
-                ->orderByRaw('case when role = ? then 0 else 1 end', [UserRole::Admin->value]),
+            'role' => $role->value,
         ];
 
-        if (! Auth::attempt($panelCredentials, $request->boolean('remember'))) {
-            // Correct password but only a customer/technician account: say where that account signs in.
-            $otherRole = User::where('email', $credentials['email'])
-                ->whereIn('role', [UserRole::Customer->value, UserRole::Technician->value])
-                ->get()
-                ->first(fn (User $account) => Hash::check($credentials['password'], $account->password))
-                ?->role;
-
-            return back()->withErrors([
-                'email' => match ($otherRole) {
-                    UserRole::Customer => 'This sign-in is for providers and admins. Customers log in on the customer login page.',
-                    UserRole::Technician => 'This web panel is for providers and admins. Please sign in with the Grab A Hand technician app.',
-                    default => 'The provided credentials do not match our records.',
-                },
-            ])->onlyInput('email');
+        if (! Auth::attempt($attempt, $request->boolean('remember'))) {
+            return back()->withErrors(['email' => $this->wrongPageMessage($credentials['email'], $credentials['password'], $role)])
+                ->onlyInput('email');
         }
 
         $user = Auth::user();
@@ -88,15 +102,37 @@ class WebAuthController extends Controller
     }
 
     /**
+     * Right password for another kind of account: say where that account signs in. The provider page never
+     * hints that an admin account exists.
+     */
+    private function wrongPageMessage(string $email, string $password, UserRole $page): string
+    {
+        $otherRole = User::where('email', $email)
+            ->where('role', '!=', $page->value)
+            ->get()
+            ->first(fn (User $account) => Hash::check($password, $account->password))
+            ?->role;
+
+        return match (true) {
+            $otherRole === UserRole::Customer => 'This sign-in is for service providers. Customers log in on the customer login page.',
+            $otherRole === UserRole::Technician => 'Technicians sign in with the Grab A Hand technician app.',
+            $otherRole === UserRole::Provider && $page === UserRole::Admin => 'This sign-in is for administrators. Providers sign in on the provider login page.',
+            default => 'The provided credentials do not match our records.',
+        };
+    }
+
+    /**
      * Log out web user.
      */
     public function logout(Request $request): RedirectResponse
     {
+        $wasAdmin = (bool) $request->user()?->isAdmin();
+
         Auth::logout();
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('landing');
+        return redirect()->route($wasAdmin ? 'admin.login' : 'landing');
     }
 }

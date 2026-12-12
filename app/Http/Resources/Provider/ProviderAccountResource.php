@@ -28,6 +28,9 @@ class ProviderAccountResource extends JsonResource
             'avatar' => $this->avatar,
             'email_verified' => $this->hasVerifiedEmail(),
             'does_jobs' => $this->hasSelfTechnicianProfile(),
+            // company: has a team; individual: an independent pro who does every job themselves.
+            'provider_type' => $profile?->provider_type?->value ?? 'company',
+            'can_manage_team' => $profile !== null && ! $profile->isIndividual(),
             'company' => $profile ? [
                 'company_name' => $profile->company_name,
                 'business_registration' => $profile->business_registration,

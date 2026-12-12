@@ -142,6 +142,24 @@
                         </p>
                     @endif
                     @error('address_id')<span class="{{ $error }}">{{ $message }}</span>@enderror
+
+                    {{-- On-site contact: the booker still approves and pays; the pro calls this person on the day. --}}
+                    <fieldset class="flex flex-col gap-3 border-t border-line pt-[18px]" x-data="{ forOther: @js(old('is_for_other') ? '1' : '0') }">
+                        <legend class="mb-2.5 text-sm font-semibold">Who will be there?</legend>
+                        <div class="flex flex-wrap gap-2">
+                            <label class="press inline-flex min-h-[42px] cursor-pointer items-center rounded-full border border-line-strong bg-white px-[18px] text-sm font-semibold text-slate-700 has-checked:border-brand has-checked:bg-brand-tint has-checked:text-brand-dark has-focus-visible:outline-2 has-focus-visible:outline-brand">
+                                <input type="radio" name="is_for_other" value="0" x-model="forOther" class="sr-only" @checked(! old('is_for_other'))>Me
+                            </label>
+                            <label class="press inline-flex min-h-[42px] cursor-pointer items-center rounded-full border border-line-strong bg-white px-[18px] text-sm font-semibold text-slate-700 has-checked:border-brand has-checked:bg-brand-tint has-checked:text-brand-dark has-focus-visible:outline-2 has-focus-visible:outline-brand">
+                                <input type="radio" name="is_for_other" value="1" x-model="forOther" class="sr-only" @checked(old('is_for_other'))>Someone else
+                            </label>
+                        </div>
+                        <div x-show="forOther === '1'" @unless (old('is_for_other')) x-cloak @endunless class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <x-customer.field label="Their name" name="contact_name" maxlength="120" autocomplete="off" x-bind:disabled="forOther !== '1'" />
+                            <x-customer.field label="Their phone" name="contact_phone" type="tel" maxlength="20" autocomplete="off" x-bind:disabled="forOther !== '1'"
+                                              hint="The pro calls this number on the day. You still approve quotes and pay." />
+                        </div>
+                    </fieldset>
                 </section>
 
                 {{-- 4. Who does the job: every nearby pro (broadcast) or one chosen pro (direct) --}}
@@ -190,7 +208,7 @@
                                             <input type="radio" name="target_provider_id" x-bind:value="provider.id" x-model="targetProvider" x-on:change="choosePro(provider)" class="sr-only">
                                             <span class="grid size-11 flex-none place-items-center rounded-full bg-peach text-sm font-extrabold text-peach-ink" x-text="provider.initials"></span>
                                             <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                                                <span class="truncate font-bold" x-text="provider.name"></span>
+                                                <span class="flex min-w-0 items-center gap-2"><span class="truncate font-bold" x-text="provider.name"></span><span x-show="provider.is_independent" class="flex-none rounded-full bg-brand-tint px-2 py-px text-[11px] font-bold text-brand-dark">Independent pro</span></span>
                                                 <span class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-body">
                                                     <span class="inline-flex items-center gap-1"><x-customer.icon name="pin" :size="14" class="text-muted" /><span x-text="provider.distance"></span></span>
                                                     <span class="inline-flex items-center gap-1" x-show="provider.rating"><x-customer.icon name="star" :size="14" class="text-accent" /><strong class="text-ink" x-text="provider.rating"></strong><span x-text="'(' + provider.reviews + ')'"></span></span>

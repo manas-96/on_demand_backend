@@ -154,127 +154,238 @@ const jsonHeaders = () => ({
 });
 
 /**
- * Address search: Google suggestions through our server, then the picked place's coordinates.
- * Fills hidden address_line / latitude / longitude fields. Also "use my current location".
+ * Loads the Google Maps JavaScript API once per page, only when a map is first opened.
  */
-Alpine.data('addressSearch', (urls) => ({
-    query: '',
-    suggestions: [],
-    open: false,
-    active: -1,
-    loading: false,
-    locating: false,
-    error: '',
-    address_line: '',
-    latitude: '',
-    longitude: '',
-    timer: null,
-    get picked() {
-        return this.latitude !== '' && this.latitude !== null;
-    },
-    onInput() {
-        this.address_line = '';
-        this.latitude = '';
-        this.longitude = '';
-        this.error = '';
-        clearTimeout(this.timer);
-        if (this.query.trim().length < 3) {
-            this.suggestions = [];
-            this.open = false;
-            return;
-        }
-        this.timer = setTimeout(() => this.search(), 300);
-    },
-    async search() {
-        this.loading = true;
-        try {
-            const response = await fetch(urls.autocomplete + '?query=' + encodeURIComponent(this.query.trim()), { headers: jsonHeaders() });
-            this.suggestions = response.ok ? await response.json() : [];
-            this.active = -1;
-            this.open = true;
-        } catch {
-            this.error = 'Address search is unavailable right now. Please try again.';
-        } finally {
-            this.loading = false;
-        }
-    },
-    onKeydown(event) {
-        if (!this.open || !this.suggestions.length) {
-            return;
-        }
-        if (event.key === 'ArrowDown') {
-            event.preventDefault();
-            this.active = (this.active + 1) % this.suggestions.length;
-        } else if (event.key === 'ArrowUp') {
-            event.preventDefault();
-            this.active = (this.active - 1 + this.suggestions.length) % this.suggestions.length;
-        } else if (event.key === 'Enter' && this.active >= 0) {
-            event.preventDefault();
-            this.choose(this.suggestions[this.active]);
-        } else if (event.key === 'Escape') {
-            this.open = false;
-        }
-    },
-    async choose(suggestion) {
-        this.open = false;
-        this.query = suggestion.description;
-        if (suggestion.lat != null && suggestion.lng != null) {
-            this.set(suggestion.description, suggestion.lat, suggestion.lng);
-            return;
-        }
-        this.loading = true;
-        try {
-            const response = await fetch(urls.details + '?place_id=' + encodeURIComponent(suggestion.place_id), { headers: jsonHeaders() });
-            const data = await response.json();
-            if (!response.ok) {
-                throw new Error(data.message);
+let googleMapsLoader = null;
+const loadGoogleMaps = (key) => {
+    if (window.google?.maps?.importLibrary) {
+        return Promise.resolve(window.google.maps);
+    }
+    googleMapsLoader ??= new Promise((resolve, reject) => {
+        window.__customerMapsReady = () => resolve(window.google.maps);
+        const script = document.createElement('script');
+        script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&loading=async&callback=__customerMapsReady`;
+        script.async = true;
+        script.onerror = () => {
+            googleMapsLoader = null;
+            reject(new Error('map'));
+        };
+        document.head.appendChild(script);
+    });
+    return googleMapsLoader;
+};
+
+/**
+ * Address search: Google suggestions through our server, then the picked place's coordinates.
+ * Fills hidden address_line / latitude / longitude fields. Also "use my current location", and a map
+ * whose pin can be dragged (or the map clicked) to the exact spot; the pin's point is what gets saved.
+ */
+Alpine.data('addressSearch', (urls, mapConfig = null) => {
+    // Google objects stay outside Alpine's reactive proxies, which break them.
+    let map = null;
+    let marker = null;
+    let pinRequest = 0;
+
+    return {
+        query: '',
+        suggestions: [],
+        open: false,
+        active: -1,
+        loading: false,
+        locating: false,
+        error: '',
+        address_line: '',
+        latitude: '',
+        longitude: '',
+        timer: null,
+        get picked() {
+            return this.latitude !== '' && this.latitude !== null;
+        },
+        onInput() {
+            this.address_line = '';
+            this.latitude = '';
+            this.longitude = '';
+            this.error = '';
+            clearTimeout(this.timer);
+            if (this.query.trim().length < 3) {
+                this.suggestions = [];
+                this.open = false;
+                return;
             }
-            this.set(data.formatted_address || suggestion.description, data.lat, data.lng);
-        } catch (error) {
-            this.error = error.message || 'We couldn’t find that address. Try another one.';
-        } finally {
-            this.loading = false;
-        }
-    },
-    locate() {
-        if (!navigator.geolocation) {
-            this.error = 'Your browser can’t share your location. Search for your address instead.';
-            return;
-        }
-        this.locating = true;
-        this.error = '';
-        navigator.geolocation.getCurrentPosition(async (position) => {
+            this.timer = setTimeout(() => this.search(), 300);
+        },
+        async search() {
+            this.loading = true;
             try {
-                const { latitude, longitude } = position.coords;
-                const response = await fetch(urls.reverse + `?lat=${latitude}&lng=${longitude}`, { headers: jsonHeaders() });
+                const response = await fetch(urls.autocomplete + '?query=' + encodeURIComponent(this.query.trim()), { headers: jsonHeaders() });
+                this.suggestions = response.ok ? await response.json() : [];
+                this.active = -1;
+                this.open = true;
+            } catch {
+                this.error = 'Address search is unavailable right now. Please try again.';
+            } finally {
+                this.loading = false;
+            }
+        },
+        onKeydown(event) {
+            if (!this.open || !this.suggestions.length) {
+                return;
+            }
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                this.active = (this.active + 1) % this.suggestions.length;
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                this.active = (this.active - 1 + this.suggestions.length) % this.suggestions.length;
+            } else if (event.key === 'Enter' && this.active >= 0) {
+                event.preventDefault();
+                this.choose(this.suggestions[this.active]);
+            } else if (event.key === 'Escape') {
+                this.open = false;
+            }
+        },
+        async choose(suggestion) {
+            this.open = false;
+            this.query = suggestion.description;
+            if (suggestion.lat != null && suggestion.lng != null) {
+                this.set(suggestion.description, suggestion.lat, suggestion.lng);
+                return;
+            }
+            this.loading = true;
+            try {
+                const response = await fetch(urls.details + '?place_id=' + encodeURIComponent(suggestion.place_id), { headers: jsonHeaders() });
                 const data = await response.json();
                 if (!response.ok) {
                     throw new Error(data.message);
                 }
-                this.set(data.formatted_address, data.lat, data.lng);
+                this.set(data.formatted_address || suggestion.description, data.lat, data.lng);
             } catch (error) {
-                this.error = error.message || 'We couldn’t find an address for your location.';
+                this.error = error.message || 'We couldn’t find that address. Try another one.';
             } finally {
-                this.locating = false;
+                this.loading = false;
             }
-        }, () => {
-            this.locating = false;
-            this.error = 'We couldn’t get your location. Search for your address instead.';
-        }, { timeout: 10000 });
-    },
-    set(line, latitude, longitude) {
-        this.address_line = line;
-        this.query = line;
-        this.latitude = latitude;
-        this.longitude = longitude;
-    },
-    reset() {
-        this.set('', '', '');
-        this.suggestions = [];
-        this.open = false;
-        this.error = '';
-    },
-}));
+        },
+        locate() {
+            if (!navigator.geolocation) {
+                this.error = 'Your browser can’t share your location. Search for your address instead.';
+                return;
+            }
+            this.locating = true;
+            this.error = '';
+            navigator.geolocation.getCurrentPosition(async (position) => {
+                try {
+                    const { latitude, longitude } = position.coords;
+                    const response = await fetch(urls.reverse + `?lat=${latitude}&lng=${longitude}`, { headers: jsonHeaders() });
+                    const data = await response.json();
+                    if (!response.ok) {
+                        throw new Error(data.message);
+                    }
+                    this.set(data.formatted_address, data.lat, data.lng);
+                } catch (error) {
+                    this.error = error.message || 'We couldn’t find an address for your location.';
+                } finally {
+                    this.locating = false;
+                }
+            }, () => {
+                this.locating = false;
+                this.error = 'We couldn’t get your location. Search for your address instead.';
+            }, { timeout: 10000 });
+        },
+        set(line, latitude, longitude) {
+            this.address_line = line;
+            this.query = line;
+            this.latitude = latitude;
+            this.longitude = longitude;
+            this.movePin();
+        },
+        reset() {
+            this.set('', '', '');
+            this.suggestions = [];
+            this.open = false;
+            this.error = '';
+        },
+        mapOpen: false,
+        mapLoading: false,
+        async toggleMap() {
+            this.mapOpen = !this.mapOpen;
+            if (!this.mapOpen || map || !mapConfig) {
+                return;
+            }
+            this.mapLoading = true;
+            try {
+                const maps = await loadGoogleMaps(mapConfig.key);
+                const [{ Map }, { Marker }] = await Promise.all([maps.importLibrary('maps'), maps.importLibrary('marker')]);
+                const start = this.picked
+                    ? { lat: Number(this.latitude), lng: Number(this.longitude), zoom: 17 }
+                    : mapConfig.center;
+                const position = { lat: start.lat, lng: start.lng };
+
+                map = new Map(this.$refs.map, {
+                    center: position,
+                    zoom: start.zoom,
+                    streetViewControl: false,
+                    mapTypeControl: false,
+                    fullscreenControl: false,
+                    clickableIcons: false,
+                });
+                marker = new Marker({ map, position, draggable: true, title: 'Drag to the job address' });
+                marker.addListener('dragend', (event) => this.pinAt(event.latLng.lat(), event.latLng.lng()));
+                map.addListener('click', (event) => {
+                    marker.setPosition(event.latLng);
+                    this.pinAt(event.latLng.lat(), event.latLng.lng());
+                });
+            } catch {
+                this.mapOpen = false;
+                this.error = 'The map couldn’t load. Search for the address instead.';
+            } finally {
+                this.mapLoading = false;
+            }
+        },
+        /** Keeps the pin on the chosen address when it comes from search or "use my location". */
+        movePin() {
+            if (!marker || this.latitude === '' || this.latitude === null) {
+                return;
+            }
+            const position = { lat: Number(this.latitude), lng: Number(this.longitude) };
+            marker.setPosition(position);
+            map.panTo(position);
+            if (map.getZoom() < 15) {
+                map.setZoom(17);
+            }
+        },
+        /** The pin was dragged or the map clicked: look up the address there, keeping the pin's exact point. */
+        async pinAt(latitude, longitude) {
+            const request = ++pinRequest;
+            this.error = '';
+            this.loading = true;
+            try {
+                const response = await fetch(urls.reverse + `?lat=${latitude}&lng=${longitude}`, { headers: jsonHeaders() });
+                const data = await response.json();
+                if (request !== pinRequest) {
+                    return;
+                }
+                if (!response.ok) {
+                    throw new Error(data.message);
+                }
+                this.address_line = data.formatted_address;
+                this.query = data.formatted_address;
+                this.latitude = latitude;
+                this.longitude = longitude;
+            } catch {
+                if (request === pinRequest) {
+                    this.address_line = '';
+                    this.latitude = '';
+                    this.longitude = '';
+                    this.error = 'We couldn’t find an address at that spot. Move the pin a little.';
+                }
+            } finally {
+                if (request === pinRequest) {
+                    this.loading = false;
+                }
+            }
+        },
+    };
+});
 
 /**
  * Booking form: saved-address choice plus an "add address" dialog that saves without leaving the form,

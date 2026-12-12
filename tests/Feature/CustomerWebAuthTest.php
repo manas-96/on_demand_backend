@@ -8,6 +8,7 @@ use App\Models\ServiceCategory;
 use App\Models\User;
 use App\Notifications\ResetPasswordOtpNotification;
 use App\Notifications\VerifyEmailOtpNotification;
+use App\Services\CustomerSignupLimit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
@@ -198,83 +199,88 @@ class CustomerWebAuthTest extends TestCase
             ->assertSessionHasErrors(['email' => 'Technicians sign in with the Grab A Hand technician app.']);
     }
 
-    public function test_provider_only_login_goes_straight_to_the_provider_panel(): void
+    // Customers only
+
+    public function test_provider_is_pointed_to_the_provider_login(): void
     {
-        $provider = $this->account(UserRole::Provider);
+        $this->account(UserRole::Provider);
 
         $this->post('/login', ['email' => self::EMAIL, 'password' => 'secret-pass'])
-            ->assertRedirect('/provider');
-
-        $this->assertAuthenticatedAs($provider);
+            ->assertSessionHasErrors(['email' => 'This login is for customers. Service providers sign in on the provider login page.']);
+        $this->assertGuest();
     }
 
-    // Choosing between accounts
-
-    public function test_customer_and_provider_with_the_same_password_must_choose(): void
+    public function test_same_email_and_password_for_customer_and_provider_opens_only_the_customer_account(): void
     {
         $customer = $this->account(UserRole::Customer);
         $this->account(UserRole::Provider);
 
-        $this->post('/login', ['email' => self::EMAIL, 'password' => 'secret-pass'])
-            ->assertRedirect('/login');
-        $this->assertGuest();
-
-        $this->get('/login')
-            ->assertOk()
-            ->assertSee('Choose an account')
-            ->assertSee('Customer')
-            ->assertSee('Service provider');
-
-        $this->post('/login/account', ['role' => 'customer'])->assertRedirect('/verify');
+        $this->post('/login', ['email' => self::EMAIL, 'password' => 'secret-pass'])->assertRedirect('/verify');
         Notification::assertSentTo($customer, VerifyEmailOtpNotification::class);
+
+        $this->post('/verify', ['code' => $this->codeFor($customer)]);
+        $this->assertAuthenticatedAs($customer);
     }
 
-    public function test_choosing_the_provider_account_opens_the_provider_panel(): void
+    public function test_admins_cannot_sign_in_on_the_customer_login(): void
     {
-        $this->account(UserRole::Customer);
-        $provider = $this->account(UserRole::Provider);
+        $this->account(UserRole::Admin);
 
-        $this->post('/login', ['email' => self::EMAIL, 'password' => 'secret-pass']);
-
-        $this->post('/login/account', ['role' => 'provider'])->assertRedirect('/provider');
-        $this->assertAuthenticatedAs($provider);
-    }
-
-    public function test_choice_cannot_pick_an_account_the_password_did_not_open(): void
-    {
-        $this->account(UserRole::Customer);
-        $this->account(UserRole::Provider);
-        $this->account(UserRole::Admin, 'other-pass');
-
-        $this->post('/login', ['email' => self::EMAIL, 'password' => 'secret-pass']);
-
-        $this->get('/login')->assertDontSee('Manage the Grab A Hand platform');
-
-        $this->post('/login/account', ['role' => 'admin'])
-            ->assertSessionHasErrors(['email' => 'Your login timed out. Please enter your password again.']);
+        $this->post('/login', ['email' => self::EMAIL, 'password' => 'secret-pass'])
+            ->assertSessionHasErrors(['email' => 'The provided credentials do not match our records.']);
         $this->assertGuest();
     }
 
-    public function test_account_choice_expires(): void
+    public function test_the_account_picker_is_gone(): void
     {
-        $this->account(UserRole::Customer);
-        $this->account(UserRole::Provider);
-
-        $this->post('/login', ['email' => self::EMAIL, 'password' => 'secret-pass']);
-        $this->travel(6)->minutes();
-
-        $this->get('/login')->assertDontSee('Choose an account');
-        $this->post('/login/account', ['role' => 'provider'])->assertSessionHasErrors('email');
-        $this->assertGuest();
+        $this->post('/login/account', ['role' => 'provider'])->assertNotFound();
     }
 
-    public function test_no_choice_when_only_one_account_matches_the_password(): void
-    {
-        $this->account(UserRole::Customer, 'customer-pass');
-        $provider = $this->account(UserRole::Provider, 'provider-pass');
+    // Sign-up limits
 
-        $this->post('/login', ['email' => self::EMAIL, 'password' => 'provider-pass'])->assertRedirect('/provider');
-        $this->assertAuthenticatedAs($provider);
+    public function test_mistakes_do_not_use_up_signups(): void
+    {
+        for ($i = 0; $i < 8; $i++) {
+            $this->post('/signup', ['name' => 'Jordan Lee', 'email' => self::EMAIL, 'password' => 'short'])->assertSessionHasErrors();
+        }
+
+        $this->post('/signup', $this->signupInput())->assertRedirect('/verify');
+    }
+
+    public function test_one_network_can_create_five_accounts_an_hour(): void
+    {
+        for ($i = 1; $i <= CustomerSignupLimit::MAX_ACCOUNTS; $i++) {
+            $this->post('/signup', $this->signupInput(['email' => "person{$i}@example.com", 'phone' => "555000000{$i}"]))->assertRedirect('/verify');
+            auth()->logout();
+            session()->flush();
+        }
+
+        $this->post('/signup', $this->signupInput(['email' => 'one-more@example.com', 'phone' => '5559998888']))
+            ->assertSessionHasErrors(['email' => 'Too many accounts were created from this network. Please try again in 60 minutes.']);
+        $this->assertDatabaseMissing('users', ['email' => 'one-more@example.com']);
+
+        // The app's sign-up shares the same allowance.
+        $this->postJson('/api/v1/auth/register', $this->signupInput(['email' => 'app@example.com', 'phone' => '5557776666']))
+            ->assertStatus(429)
+            ->assertJsonPath('success', false);
+
+        $this->travel(61)->minutes();
+        $this->post('/signup', $this->signupInput(['email' => 'one-more@example.com', 'phone' => '5559998888']))->assertRedirect('/verify');
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function signupInput(array $overrides = []): array
+    {
+        return $overrides + [
+            'name' => 'Jordan Lee',
+            'email' => self::EMAIL,
+            'phone' => '5550102030',
+            'password' => 'secret-pass',
+            'password_confirmation' => 'secret-pass',
+            'terms' => '1',
+        ];
     }
 
     // Booking as a guest

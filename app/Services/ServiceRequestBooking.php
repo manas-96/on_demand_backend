@@ -31,7 +31,8 @@ class ServiceRequestBooking
     {
         $serviceRequest = DB::transaction(function () use ($customer, $attributes): ServiceRequest {
             $serviceRequest = ServiceRequest::create([
-                ...collect($attributes)->except(['photos', 'timezone'])->all(),
+                ...collect($attributes)->except(['photos', 'timezone', 'is_for_other', 'contact_name', 'contact_phone'])->all(),
+                ...$this->onSiteContact($customer, $attributes),
                 'customer_id' => $customer->id,
                 'request_number' => ServiceRequest::generateRequestNumber(),
                 'status' => ServiceRequestStatus::PendingPayment,
@@ -61,5 +62,29 @@ class ServiceRequestBooking
         }
 
         return $serviceRequest;
+    }
+
+    /**
+     * Who the technician meets on site. Booking for someone else stores that person's name and phone;
+     * otherwise the booker's own details are copied, so technicians always read the same fields.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array{is_for_other: bool, contact_name: ?string, contact_phone: ?string}
+     */
+    private function onSiteContact(User $customer, array $attributes): array
+    {
+        if (filter_var($attributes['is_for_other'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return [
+                'is_for_other' => true,
+                'contact_name' => trim((string) $attributes['contact_name']),
+                'contact_phone' => trim((string) $attributes['contact_phone']),
+            ];
+        }
+
+        return [
+            'is_for_other' => false,
+            'contact_name' => $customer->name,
+            'contact_phone' => $customer->phone,
+        ];
     }
 }

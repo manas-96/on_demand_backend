@@ -168,6 +168,7 @@ class CustomerBookings
                 'current_window' => collect(BookingOptions::TIME_WINDOWS)->search(fn (array $window): bool => $window['start'] === substr((string) $booking->preferred_start_time, 0, 5)) ?: null,
             ],
             'address' => $booking->address_line,
+            'booked_for' => $booking->is_for_other ? $booking->contact_name.' · '.$booking->contact_phone : null,
             'urgency' => BookingOptions::priorityLabel($booking->priority),
             'quote' => $quote ? $this->quote($quote, (float) $booking->deposit_amount) : null,
             'payments' => [
@@ -343,6 +344,7 @@ class CustomerBookings
     private function assignment(ServiceRequest $booking): ?JobAssignment
     {
         return $booking->jobAssignments
+            ->where('is_primary', true)
             ->reject(fn (JobAssignment $assignment): bool => $assignment->status === JobAssignmentStatus::Declined)
             ->sortByDesc('id')
             ->first();

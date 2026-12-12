@@ -9,6 +9,7 @@ use App\Models\JobStatusHistory;
 use App\Models\ServiceRequest;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\Provider\PartnerOffers;
 use App\Services\PushNotificationService;
 use Illuminate\Validation\ValidationException;
 
@@ -51,11 +52,15 @@ class BookingCancellationService
 
         $serviceRequest->update(['status' => ServiceRequestStatus::Cancelled]);
 
-        $activeAssignment = $serviceRequest->jobAssignments
-            ->whereNotIn('status', [JobAssignmentStatus::Declined, JobAssignmentStatus::Completed])
-            ->first();
+        $activeAssignments = $serviceRequest->jobAssignments
+            ->whereNotIn('status', [JobAssignmentStatus::Declined, JobAssignmentStatus::Completed]);
+        $activeAssignment = $activeAssignments->firstWhere('is_primary', true) ?? $activeAssignments->first();
 
-        $activeAssignment?->update(['status' => JobAssignmentStatus::Declined]);
+        // Partner pros are released first (call-out fee if they had arrived); open offers are withdrawn.
+        app(PartnerOffers::class)->closeBooking($serviceRequest, cancelled: true);
+
+        // The whole crew comes off a cancelled job.
+        $activeAssignments->each->update(['status' => JobAssignmentStatus::Declined]);
 
         JobStatusHistory::create([
             'service_request_id' => $serviceRequest->id,
@@ -68,18 +73,25 @@ class BookingCancellationService
         ]);
 
         // Notifications go out after the response so cancelling never waits on FCM or the mail server.
-        defer(fn () => $this->notify($serviceRequest, $activeAssignment?->provider_id ?? null, $activeAssignment?->technician_id, $reason));
+        $helperIds = $activeAssignments->where('is_primary', false)->pluck('technician_id')->all();
+        defer(fn () => $this->notify($serviceRequest, $activeAssignment?->provider_id ?? null, $activeAssignment?->technician_id, $reason, $helperIds));
 
         return $serviceRequest;
     }
 
-    private function notify(ServiceRequest $serviceRequest, ?int $assignedProviderId, ?int $technicianId, ?string $reason): void
+    /**
+     * @param  list<int>  $helperIds  crew helpers who were on the job
+     */
+    private function notify(ServiceRequest $serviceRequest, ?int $assignedProviderId, ?int $technicianId, ?string $reason, array $helperIds = []): void
     {
         $push = app(PushNotificationService::class);
         $recipients = array_filter([
             'provider' => $serviceRequest->target_provider_id ?? $assignedProviderId,
             'tech' => $technicianId,
         ]);
+        foreach ($helperIds as $helperId) {
+            $recipients['helper_'.$helperId] = $helperId;
+        }
 
         foreach ($recipients as $role => $userId) {
             $push->send(

@@ -22,7 +22,7 @@ class CustomerPortalViewsTest extends TestCase
     public static function guestPages(): array
     {
         return [
-            'home' => ['/', 'Reliable help for every job around your home.'],
+            'home' => ['/', 'Great help for your home.'],
             'services' => ['/services', 'All services'],
             'login' => ['/login', 'Welcome back'],
             'signup' => ['/signup', 'Create your account'],
@@ -65,6 +65,6 @@ class CustomerPortalViewsTest extends TestCase
 
     public function test_partner_sign_in_moved_to_partners(): void
     {
-        $this->get('/partners')->assertOk()->assertSee('Sign In to Portal');
+        $this->get('/partners')->assertOk()->assertSee('Provider Sign In');
     }
 }

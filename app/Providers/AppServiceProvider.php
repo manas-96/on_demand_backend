@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Enums\PayoutStatus;
 use App\Models\Banner;
+use App\Models\Payout;
 use App\Models\PromotionalVideo;
 use App\Models\ProviderProfile;
 use App\Models\RequestPhoto;
@@ -65,6 +67,7 @@ class AppServiceProvider extends ServiceProvider
                     'categories' => ServiceCategory::parents()->count(),
                     'banners' => Banner::count(),
                     'videos' => PromotionalVideo::count(),
+                    'payouts_requested' => Payout::where('status', PayoutStatus::Requested)->count(),
                 ];
             });
 

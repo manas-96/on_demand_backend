@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminEmailTestController;
 use App\Http\Controllers\Admin\AdminFinancialController;
 use App\Http\Controllers\Admin\AdminNotificationController;
+use App\Http\Controllers\Admin\AdminPayoutController;
 use App\Http\Controllers\Admin\AdminPlaceController;
 use App\Http\Controllers\Admin\AdminProfileController;
 use App\Http\Controllers\Admin\AdminPromotionalVideoController;
@@ -19,9 +20,11 @@ use App\Http\Controllers\Admin\AdminTechnicianController;
 use App\Http\Controllers\Auth\ProviderRegistrationController;
 use App\Http\Controllers\FirebaseTokenController;
 use App\Http\Controllers\PrivacyPolicyController;
+use App\Http\Controllers\Provider\PartnerOfferController;
 use App\Http\Controllers\Provider\ProviderAccountController;
 use App\Http\Controllers\Provider\ProviderDashboardController;
 use App\Http\Controllers\Provider\ProviderEarningController;
+use App\Http\Controllers\Provider\ProviderPayoutController;
 use App\Http\Controllers\Provider\ProviderRequestController;
 use App\Http\Controllers\Provider\ProviderSupportController;
 use App\Http\Controllers\Provider\ProviderTechnicianController;
@@ -39,11 +42,15 @@ use Illuminate\Support\Str;
 |--------------------------------------------------------------------------
 */
 
-// Provider & Admin portal landing with sign-in (the site root belongs to the customer portal)
+// Provider portal landing with sign-in (the site root belongs to the customer portal)
 Route::get('/partners', [WebAuthController::class, 'landing'])->name('landing');
 Route::get('/partners/login', [WebAuthController::class, 'landing'])->name('login');
 Route::post('/partners/login', [WebAuthController::class, 'login'])->middleware('throttle:10,1')->name('login.post');
 Route::post('/logout', [WebAuthController::class, 'logout'])->name('logout');
+
+// Admin sign-in: its own page; the provider page above never signs admins in.
+Route::get('/admin/login', [WebAuthController::class, 'showAdminLogin'])->name('admin.login');
+Route::post('/admin/login', [WebAuthController::class, 'adminLogin'])->middleware('throttle:10,1')->name('admin.login.post');
 
 // Firebase Authentication custom token for the signed-in web user (admin, provider or customer pages)
 Route::post('/firebase/token', FirebaseTokenController::class)->middleware(['auth', 'throttle:30,1'])->name('firebase.token');
@@ -96,6 +103,13 @@ Route::get('/uploads/{path}', function (string $path) {
 
 // Protected Admin Web Routes
 Route::middleware(['auth', EnsureUserIsAdmin::class])->prefix('admin')->name('admin.')->group(function () {
+    // Provider payouts: admins send the money outside the app, then mark requests paid or reject them.
+    Route::get('/payouts', [AdminPayoutController::class, 'index'])->name('payouts.index');
+    Route::get('/payouts/{payout}', [AdminPayoutController::class, 'show'])->whereNumber('payout')->name('payouts.show');
+    Route::post('/payouts/{payout}/paid', [AdminPayoutController::class, 'markPaid'])->whereNumber('payout')->name('payouts.paid');
+    Route::post('/payouts/{payout}/reject', [AdminPayoutController::class, 'reject'])->whereNumber('payout')->name('payouts.reject');
+    Route::post('/providers/{id}/adjustments', [AdminPayoutController::class, 'storeAdjustment'])->whereNumber('id')->name('providers.adjustments.store');
+
     Route::get('/', function () {
         return redirect()->route('admin.dashboard');
     });
@@ -121,6 +135,7 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])->prefix('admin')->name('ad
     Route::get('/providers/{id}/edit', [AdminProviderController::class, 'edit'])->name('providers.edit');
     Route::put('/providers/{id}', [AdminProviderController::class, 'update'])->name('providers.update');
     Route::post('/providers/{id}/toggle-approval', [AdminProviderController::class, 'toggleApproval'])->name('providers.toggle-approval');
+    Route::get('/providers/{id}/documents/{document}', [AdminProviderController::class, 'document'])->whereNumber(['id', 'document'])->name('providers.documents.show');
     Route::post('/providers/{id}/toggle-job-acceptance', [AdminProviderController::class, 'toggleJobAcceptance'])->name('providers.toggle-job-acceptance');
 
     // Technicians
@@ -220,6 +235,13 @@ Route::middleware(['auth', EnsureUserIsProvider::class, EnsureProviderIsOnboarde
     Route::post('/requests/{id}/accept', [ProviderRequestController::class, 'acceptRequest'])->name('requests.accept');
     Route::post('/requests/{id}/bid', [ProviderRequestController::class, 'submitBid'])->name('requests.bid');
     Route::post('/requests/{id}/assign-technician', [ProviderRequestController::class, 'assignTechnician'])->name('requests.assign-technician');
+    Route::post('/requests/{id}/crew', [ProviderRequestController::class, 'addHelper'])->name('requests.crew.store');
+    Route::delete('/requests/{id}/crew/{technician}', [ProviderRequestController::class, 'removeHelper'])->whereNumber('technician')->name('requests.crew.destroy');
+    Route::post('/requests/{id}/partner-offers', [PartnerOfferController::class, 'store'])->middleware('throttle:20,1')->name('requests.partner-offers.store');
+    Route::post('/partner-offers/{offer}/withdraw', [PartnerOfferController::class, 'withdraw'])->whereNumber('offer')->name('partner-offers.withdraw');
+    Route::get('/job-offers', [PartnerOfferController::class, 'inbox'])->name('job-offers.index');
+    Route::post('/job-offers/{offer}/accept', [PartnerOfferController::class, 'accept'])->whereNumber('offer')->name('job-offers.accept');
+    Route::post('/job-offers/{offer}/decline', [PartnerOfferController::class, 'decline'])->whereNumber('offer')->name('job-offers.decline');
     Route::post('/requests/{id}/chat-notify', [ProviderRequestController::class, 'notifyChat'])->name('requests.chat-notify');
     Route::post('/requests/{id}/chat-send', [ProviderRequestController::class, 'sendChat'])->name('requests.chat-send');
     Route::post('/quotes/{quoteId}/approve', [ProviderRequestController::class, 'approveQuote'])->name('quotes.approve');
@@ -227,12 +249,16 @@ Route::middleware(['auth', EnsureUserIsProvider::class, EnsureProviderIsOnboarde
 
     // Earnings
     Route::get('/earnings', [ProviderEarningController::class, 'index'])->name('earnings.index');
+    Route::get('/payouts', [ProviderPayoutController::class, 'index'])->name('payouts.index');
+    Route::post('/payouts', [ProviderPayoutController::class, 'store'])->middleware('throttle:10,1')->name('payouts.store');
+    Route::put('/payouts/details', [ProviderPayoutController::class, 'updateDetails'])->middleware('throttle:10,1')->name('payouts.details');
 
     // Profile & Password
     Route::get('/profile', [ProviderAccountController::class, 'show'])->name('profile.show');
     Route::put('/profile', [ProviderAccountController::class, 'update'])->name('profile.update');
     Route::put('/profile/password', [ProviderAccountController::class, 'updatePassword'])->name('profile.password');
     Route::put('/profile/self-technician', [ProviderAccountController::class, 'updateSelfTechnician'])->name('profile.self-technician');
+    Route::post('/profile/upgrade-to-company', [ProviderAccountController::class, 'upgradeToCompany'])->name('profile.upgrade-to-company');
 
     // Support & Helpdesk
     Route::get('/support', [ProviderSupportController::class, 'index'])->name('support.index');

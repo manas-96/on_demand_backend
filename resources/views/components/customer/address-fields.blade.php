@@ -9,11 +9,19 @@
         'details' => route('customer.places.details'),
         'reverse' => route('customer.places.reverse'),
     ];
+    // The map opens on the customer's default (or latest) saved address, else the configured default area.
+    $nearestSaved = auth()->user()?->customerAddresses()->orderByDesc('is_default')->latest('id')->first(['latitude', 'longitude']);
+    $map = [
+        'key' => config('services.google.map_key'),
+        'center' => $nearestSaved
+            ? ['lat' => (float) $nearestSaved->latitude, 'lng' => (float) $nearestSaved->longitude, 'zoom' => 15]
+            : config('services.google.map_default_center'),
+    ];
     $liveError = fn (string $field) => $liveErrors
         ? '<span x-show="errors.'.$field.'" x-text="errors.'.$field.'?.[0]" class="text-[13px] font-semibold text-red-700" x-cloak></span>'
         : '';
 @endphp
-<div x-data="addressSearch(@js($urls))" x-on:address-saved.window="reset()" class="flex flex-col gap-[18px]">
+<div x-data="addressSearch(@js($urls), @js($map))" x-on:address-saved.window="reset()" class="flex flex-col gap-[18px]">
     <fieldset class="flex flex-col gap-2.5">
         <legend class="mb-2.5 text-sm font-semibold">Label</legend>
         <div class="flex flex-wrap gap-2">
@@ -28,9 +36,14 @@
     <div class="flex flex-col gap-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <label for="{{ $idPrefix }}-search" class="text-sm font-semibold">Address</label>
-            <button type="button" x-on:click="locate()" x-bind:disabled="locating" class="link inline-flex min-h-10 cursor-pointer items-center gap-1.5 text-sm font-bold disabled:opacity-60">
-                <x-customer.icon name="locate" :size="16" /><span x-text="locating ? 'Finding you…' : 'Use my current location'">Use my current location</span>
-            </button>
+            <span class="flex flex-wrap items-center gap-x-4">
+                <button type="button" x-on:click="toggleMap()" x-bind:aria-expanded="mapOpen" aria-controls="{{ $idPrefix }}-map-panel" class="link inline-flex min-h-10 cursor-pointer items-center gap-1.5 text-sm font-bold">
+                    <x-customer.icon name="map" :size="16" /><span x-text="mapOpen ? 'Hide map' : 'Choose address from map'">Choose address from map</span>
+                </button>
+                <button type="button" x-on:click="locate()" x-bind:disabled="locating" class="link inline-flex min-h-10 cursor-pointer items-center gap-1.5 text-sm font-bold disabled:opacity-60">
+                    <x-customer.icon name="locate" :size="16" /><span x-text="locating ? 'Finding you…' : 'Use my current location'">Use my current location</span>
+                </button>
+            </span>
         </div>
         <div class="relative" x-on:click.outside="open = false">
             <span class="flex min-h-[52px] items-center gap-2.5 rounded-xl border border-line-strong bg-white px-3.5 text-muted focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-brand"
@@ -56,6 +69,14 @@
                 </template>
                 <li x-show="!suggestions.length" class="px-3.5 py-3 text-sm text-body">No matching addresses. Try adding the city or ZIP code.</li>
             </ul>
+        </div>
+        {{-- Map picker: search above moves the pin; drag the pin or click the map to fine-tune. --}}
+        <div id="{{ $idPrefix }}-map-panel" x-show="mapOpen" x-cloak class="flex flex-col gap-2">
+            <div class="relative h-72 overflow-hidden rounded-xl border border-line-strong bg-canvas">
+                <div x-ref="map" class="absolute inset-0" role="application" aria-label="Map. Drag the pin to the job address."></div>
+                <span x-show="mapLoading" class="absolute inset-0 grid place-items-center text-sm text-muted">Loading map…</span>
+            </div>
+            <span class="text-[13px] text-muted">Search for the area, then drag the pin to the exact door. You can also click the map.</span>
         </div>
         <input type="hidden" name="address_line" x-bind:value="address_line">
         <input type="hidden" name="latitude" x-bind:value="latitude">

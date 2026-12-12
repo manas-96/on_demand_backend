@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Customer;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Customer\CreateServiceRequestForm;
 use App\Models\CustomerAddress;
 use App\Services\BookingOptions;
 use App\Services\BusinessTime;
@@ -92,7 +93,9 @@ class CustomerBookingController extends Controller
             'timezone' => ['nullable', 'string', 'max:64'],
             'photos' => ['nullable', 'array', 'max:'.self::MAX_PHOTOS],
             'photos.*' => ['image', 'mimes:jpeg,png,webp', 'max:5120'],
+            ...CreateServiceRequestForm::onSiteContactRules(),
         ], [
+            ...CreateServiceRequestForm::onSiteContactMessages(),
             'description.required' => 'Tell the pro what needs doing.',
             'address_id.required' => 'Choose where the pro should come, or add a new address.',
             'address_id.exists' => 'Choose one of your saved addresses.',
@@ -125,6 +128,9 @@ class CustomerBookingController extends Controller
             'address_line' => CustomerAddressBook::fullLine($address),
             'latitude' => $address->latitude,
             'longitude' => $address->longitude,
+            'is_for_other' => $request->boolean('is_for_other'),
+            'contact_name' => $validated['contact_name'] ?? null,
+            'contact_phone' => $validated['contact_phone'] ?? null,
             'preferred_date' => $validated['preferred_date'],
             'preferred_start_time' => $window['start'],
             'preferred_end_time' => $window['end'],

@@ -16,7 +16,43 @@ class WebAuthTest extends TestCase
     {
         $response = $this->get('/partners');
         $response->assertStatus(200);
-        $response->assertSee('Sign In to Portal');
+        $response->assertSee('Provider Sign In');
+        $response->assertDontSee('admin@example.com');
+    }
+
+    public function test_admin_login_page_is_separate(): void
+    {
+        $this->get('/admin/login')->assertOk()->assertSee('Admin Sign In');
+        $this->get('/admin/dashboard')->assertRedirect(route('admin.login'));
+        $this->get('/provider/dashboard')->assertRedirect(route('login'));
+    }
+
+    public function test_admin_cannot_sign_in_on_the_provider_page(): void
+    {
+        User::factory()->create(['email' => 'admin@example.com', 'role' => UserRole::Admin]);
+
+        // Generic message: the provider page never reveals that an admin account exists.
+        $this->post('/partners/login', ['email' => 'admin@example.com', 'password' => 'password'])
+            ->assertSessionHasErrors(['email' => 'The provided credentials do not match our records.']);
+        $this->assertGuest();
+    }
+
+    public function test_provider_cannot_sign_in_on_the_admin_page(): void
+    {
+        User::factory()->create(['email' => 'provider@example.com', 'role' => UserRole::Provider]);
+
+        $this->post('/admin/login', ['email' => 'provider@example.com', 'password' => 'password'])
+            ->assertSessionHasErrors(['email' => 'This sign-in is for administrators. Providers sign in on the provider login page.']);
+        $this->assertGuest();
+    }
+
+    public function test_each_panel_signs_out_to_its_own_login(): void
+    {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $this->actingAs($admin)->post('/logout')->assertRedirect(route('admin.login'));
+
+        $provider = User::factory()->create(['role' => UserRole::Provider]);
+        $this->actingAs($provider)->post('/logout')->assertRedirect(route('landing'));
     }
 
     public function test_admin_login_redirects_to_admin_dashboard(): void
@@ -26,7 +62,7 @@ class WebAuthTest extends TestCase
             'role' => UserRole::Admin,
         ]);
 
-        $response = $this->post('/partners/login', [
+        $response = $this->post('/admin/login', [
             'email' => 'admin@example.com',
             'password' => 'password',
         ]);
@@ -65,7 +101,7 @@ class WebAuthTest extends TestCase
     {
         User::factory()->create(['email' => 'off@example.com', 'role' => UserRole::Admin, 'is_active' => false]);
 
-        $this->post('/partners/login', ['email' => 'off@example.com', 'password' => 'password'])
+        $this->post('/admin/login', ['email' => 'off@example.com', 'password' => 'password'])
             ->assertSessionHasErrors(['email' => 'Your account has been deactivated. Please contact support.']);
 
         $this->assertGuest();
@@ -90,7 +126,7 @@ class WebAuthTest extends TestCase
 
         $admin->update(['is_active' => false]);
 
-        $this->actingAs($admin->fresh())->get('/admin/dashboard')->assertRedirect(route('login'));
+        $this->actingAs($admin->fresh())->get('/admin/dashboard')->assertRedirect(route('admin.login'));
         $this->assertGuest();
     }
 
@@ -99,9 +135,9 @@ class WebAuthTest extends TestCase
         User::factory()->create(['email' => 'admin@example.com', 'role' => UserRole::Admin]);
 
         for ($i = 0; $i < 10; $i++) {
-            $this->post('/partners/login', ['email' => 'admin@example.com', 'password' => 'wrong']);
+            $this->post('/admin/login', ['email' => 'admin@example.com', 'password' => 'wrong']);
         }
 
-        $this->post('/partners/login', ['email' => 'admin@example.com', 'password' => 'wrong'])->assertStatus(429);
+        $this->post('/admin/login', ['email' => 'admin@example.com', 'password' => 'wrong'])->assertStatus(429);
     }
 }

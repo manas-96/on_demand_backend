@@ -51,9 +51,8 @@ Route::name('customer.')->group(function () {
     Route::middleware(RedirectIfCustomer::class)->group(function () {
         Route::get('/login', [CustomerLoginController::class, 'create'])->name('login');
         Route::post('/login', [CustomerLoginController::class, 'store'])->middleware('throttle:10,1')->name('login.store');
-        Route::post('/login/account', [CustomerLoginController::class, 'choose'])->middleware('throttle:10,1')->name('login.choose');
         Route::get('/signup', [CustomerRegistrationController::class, 'create'])->name('register');
-        Route::post('/signup', [CustomerRegistrationController::class, 'store'])->middleware('throttle:5,10')->name('register.store');
+        Route::post('/signup', [CustomerRegistrationController::class, 'store'])->middleware('throttle:30,1')->name('register.store');
         Route::get('/verify', [CustomerVerificationController::class, 'create'])->name('verify');
         Route::post('/verify', [CustomerVerificationController::class, 'store'])->middleware('throttle:10,1')->name('verify.store');
         Route::post('/verify/resend', [CustomerVerificationController::class, 'resend'])->middleware('throttle:3,1')->name('verify.resend');

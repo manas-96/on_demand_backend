@@ -6,6 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\ProviderJobRequestStatus;
 use App\Enums\ServiceRequestStatus;
 use App\Http\Resources\QuoteResource;
+use App\Models\JobAssignment;
 use App\Models\JobInspection;
 use App\Models\JobProgress;
 use App\Models\ProviderEarning;
@@ -30,6 +31,8 @@ class ProviderBookingDetailResource extends JsonResource
             'jobRequest' => $jobRequest,
             'serviceRequest' => $serviceRequest,
             'assignment' => $assignment,
+            'crew' => $crew,
+            'partnerOffers' => $partnerOffers,
             'technicians' => $technicians,
             'quote' => $quote,
             'inspections' => $inspections,
@@ -57,6 +60,19 @@ class ProviderBookingDetailResource extends JsonResource
             'is_accepted' => $isAccepted,
             'can_accept' => ! $isAccepted && app(ProviderJobDispatch::class)->canAccept($request->user(), $serviceRequest, $jobRequest),
             'assignable_technicians' => TechnicianResource::collection($technicians),
+            'crew' => $crew->map(fn (JobAssignment $helper) => [
+                'assignment_id' => $helper->id,
+                'technician_id' => $helper->technician_id,
+                'name' => $helper->technician?->name,
+                'phone' => $helper->technician?->phone,
+                'status' => $helper->status?->value,
+            ])->values(),
+            'partner_offers' => PartnerOfferResource::collection($partnerOffers->each->setRelation('serviceRequest', null)),
+            'can_offer_partners' => ! $request->user()->providerProfile?->isIndividual()
+                && $isAccepted
+                && ! in_array($serviceRequest->status, [ServiceRequestStatus::Completed, ServiceRequestStatus::Cancelled], true),
+            'can_manage_crew' => $assignment !== null
+                && ! in_array($serviceRequest->status, [ServiceRequestStatus::Completed, ServiceRequestStatus::Cancelled], true),
             'quote' => $quote ? new QuoteResource($quote) : null,
             'inspections' => $inspections->map(fn (JobInspection $inspection) => [
                 'id' => $inspection->id,

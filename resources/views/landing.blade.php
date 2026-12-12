@@ -125,8 +125,8 @@
             <div class="lg:col-span-5">
                 <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-8 shadow-2xl shadow-amber-950/20 relative">
                     <div class="mb-6">
-                        <h2 class="text-2xl font-bold text-white">Sign In to Portal</h2>
-                        <p class="text-sm text-slate-400 mt-1">Access your Admin or Service Provider Web Panel</p>
+                        <h2 class="text-2xl font-bold text-white">Provider Sign In</h2>
+                        <p class="text-sm text-slate-400 mt-1">Access your Service Provider Web Panel</p>
                     </div>
 
                     @if ($errors->any())
@@ -144,13 +144,13 @@
 
                         <div>
                             <label for="email" class="block text-sm font-medium text-slate-300 mb-2">Email Address</label>
-                            <input type="email" id="email" name="email" value="{{ old('email', 'admin@example.com') }}" required 
+                            <input type="email" id="email" name="email" value="{{ old('email') }}" required autocomplete="email" 
                                 class="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-transparent transition">
                         </div>
 
                         <div>
                             <label for="password" class="block text-sm font-medium text-slate-300 mb-2">Password</label>
-                            <input type="password" id="password" name="password" value="password" required 
+                            <input type="password" id="password" name="password" required autocomplete="current-password" 
                                 class="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-transparent transition">
                         </div>
 
@@ -172,20 +172,6 @@
                         <a href="{{ route('register.provider') }}" class="text-amber-400 font-bold hover:underline">Register as Provider &rarr;</a>
                     </div>
 
-                    <!-- Quick Demo Credentials Selector -->
-                    <div class="mt-8 pt-6 border-t border-slate-700/60">
-                        <span class="text-xs uppercase font-semibold tracking-wider text-slate-500 block mb-3">Quick Demo Credentials</span>
-                        <div class="grid grid-cols-2 gap-2 text-xs">
-                            <button onclick="fillAuth('admin@example.com')" class="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-300 border border-slate-700 text-left transition">
-                                <strong class="block text-white">Admin User</strong>
-                                admin@example.com
-                            </button>
-                            <button onclick="fillAuth('provider@example.com')" class="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-300 border border-slate-700 text-left transition">
-                                <strong class="block text-white">Provider User</strong>
-                                provider@example.com
-                            </button>
-                        </div>
-                    </div>
                 </div>
             </div>
 
@@ -197,11 +183,5 @@
         &copy; {{ date('Y') }} Grab A Hand Engine. All rights reserved.
     </footer>
 
-    <script>
-        function fillAuth(email) {
-            document.getElementById('email').value = email;
-            document.getElementById('password').value = 'password';
-        }
-    </script>
 </body>
 </html>

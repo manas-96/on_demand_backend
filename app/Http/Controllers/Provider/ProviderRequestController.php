@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Provider;
 
 use App\Enums\NotificationType;
+use App\Enums\ProviderJobRequestStatus;
+use App\Enums\ServiceRequestStatus;
 use App\Exceptions\ProviderActionException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Provider\AssignTechnicianRequest;
 use App\Http\Requests\Provider\UpdateQuoteRequest;
 use App\Services\Bidding\BiddingService;
+use App\Services\Provider\PartnerOffers;
 use App\Services\Provider\ProviderInvoicePdf;
 use App\Services\Provider\ProviderJobDispatch;
 use App\Services\Provider\ProviderRequests;
@@ -63,7 +66,16 @@ class ProviderRequestController extends Controller
      */
     public function show(Request $request, int $id): View
     {
-        return view('provider.requests.show', $this->requests->details($request->user(), $id));
+        $details = $this->requests->details($request->user(), $id);
+        $serviceRequest = $details['serviceRequest'];
+        $canOfferPartners = ! $request->user()->providerProfile?->isIndividual()
+            && ($details['jobRequest']?->status === ProviderJobRequestStatus::Selected || $details['assignment'] !== null || $serviceRequest->target_provider_id === $request->user()->id)
+            && ! in_array($serviceRequest->status, [ServiceRequestStatus::Completed, ServiceRequestStatus::Cancelled], true);
+
+        return view('provider.requests.show', $details + [
+            'canOfferPartners' => $canOfferPartners,
+            'partnerCandidates' => $canOfferPartners ? app(PartnerOffers::class)->candidates($request->user(), $serviceRequest) : collect(),
+        ]);
     }
 
     /**
@@ -98,6 +110,38 @@ class ProviderRequestController extends Controller
         }
 
         return back()->with('success', 'Technician assigned successfully.');
+    }
+
+    /**
+     * Add a helper to the job's crew.
+     */
+    public function addHelper(AssignTechnicianRequest $request, int $id, ProviderJobDispatch $dispatch): RedirectResponse
+    {
+        $jobRequest = $this->requests->findJobRequest($request->user(), $id);
+
+        try {
+            $dispatch->addHelper($request->user(), $jobRequest->serviceRequest, (int) $request->validated('technician_id'));
+        } catch (ProviderActionException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', 'Helper added to the crew.');
+    }
+
+    /**
+     * Take a helper off the job's crew.
+     */
+    public function removeHelper(Request $request, int $id, int $technician, ProviderJobDispatch $dispatch): RedirectResponse
+    {
+        $jobRequest = $this->requests->findJobRequest($request->user(), $id);
+
+        try {
+            $dispatch->removeHelper($request->user(), $jobRequest->serviceRequest, $technician);
+        } catch (ProviderActionException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', 'Helper removed from the crew.');
     }
 
     /**

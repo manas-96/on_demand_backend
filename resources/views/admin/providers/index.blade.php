@@ -46,6 +46,13 @@
         <form method="GET" action="{{ route('admin.providers.index') }}" class="flex items-center space-x-3 w-full max-w-md">
             <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company name or email..." 
                 class="w-full px-4 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400">
+            <select name="type" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400">
+                <option value="">All types</option>
+                @foreach (\App\Enums\ProviderType::cases() as $providerType)
+                    <option value="{{ $providerType->value }}" @selected(request('type') === $providerType->value)>{{ $providerType->label() }}</option>
+                @endforeach
+            </select>
+            @if (request('status'))<input type="hidden" name="status" value="{{ request('status') }}">@endif
             <button type="submit" class="px-4 py-2 rounded-lg bg-amber-400 hover:bg-yellow-500 text-slate-950 text-xs font-bold transition">Search</button>
         </form>
     </div>
@@ -68,8 +75,10 @@
                 @forelse($providers as $p)
                     <tr class="hover:bg-slate-800/40">
                         <td class="px-6 py-4 whitespace-nowrap">
-                            <div class="font-bold text-white">{{ $p->company_name }}</div>
-                            <div class="text-xs text-slate-400">{{ $p->user->email }} • Reg: {{ $p->business_registration ?? 'N/A' }}</div>
+                            <div class="font-bold text-white">{{ $p->company_name }}
+                                <span class="ml-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase {{ $p->isIndividual() ? 'bg-sky-500/10 border border-sky-500/30 text-sky-400' : 'bg-slate-700/40 border border-slate-600 text-slate-300' }}">{{ $p->provider_type?->label() ?? 'Company' }}</span>
+                            </div>
+                            <div class="text-xs text-slate-400">{{ $p->user->email }}@unless ($p->isIndividual()) • Reg: {{ $p->business_registration ?? 'N/A' }}@endunless</div>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap">
                             @php
@@ -135,7 +144,7 @@
 </div>
 
 <!-- Google Maps JS API -->
-<script src="https://maps.googleapis.com/maps/api/js?key={{ config('services.google.map_key', env('GOOGLE_MAPS_API_KEY', 'AIzaSyCbb_HYYcDgCFtwhzn98boM5Fw_0W84Ze4')) }}&callback=initProviderMap&libraries=geometry,places" async defer></script>
+<script src="https://maps.googleapis.com/maps/api/js?key={{ config('services.google.map_key') }}&callback=initProviderMap&libraries=geometry,places" async defer></script>
 <script>
     function initProviderMap() {
         const providers = @json($mapProviders);

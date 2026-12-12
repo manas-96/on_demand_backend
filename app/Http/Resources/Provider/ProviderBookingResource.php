@@ -31,6 +31,10 @@ class ProviderBookingResource extends JsonResource
             'address_line' => $this->address_line,
             'latitude' => $this->latitude !== null ? (float) $this->latitude : null,
             'longitude' => $this->longitude !== null ? (float) $this->longitude : null,
+            // The person the technician meets on site (the booker, or someone they booked for).
+            'is_for_other' => (bool) $this->is_for_other,
+            'contact_name' => $this->contact_name,
+            'contact_phone' => $this->contact_phone,
             'preferred_date' => $this->preferred_date?->format('Y-m-d'),
             'preferred_start_time' => $this->preferred_start_time,
             'preferred_end_time' => $this->preferred_end_time,

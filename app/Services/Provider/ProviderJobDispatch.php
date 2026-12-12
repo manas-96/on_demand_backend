@@ -8,6 +8,7 @@ use App\Enums\ProviderJobRequestStatus;
 use App\Enums\ServiceRequestStatus;
 use App\Exceptions\ProviderActionException;
 use App\Models\JobAssignment;
+use App\Models\JobPartnerOffer;
 use App\Models\ProviderJobRequest;
 use App\Models\ServiceRequest;
 use App\Models\User;
@@ -112,20 +113,53 @@ class ProviderJobDispatch
             throw new ProviderActionException('Selected technician is inactive or does not belong to your organization.');
         }
 
-        $assignment = DB::transaction(function () use ($provider, $serviceRequest, $technicianUserId) {
+        return $this->placePrimary($provider, $serviceRequest, $techProfile->user);
+    }
+
+    /**
+     * Put a technician on the job as primary (the company's own, or a partner pro hired through an offer).
+     * A partner pro who is replaced is released from their offer (call-out fee if they had arrived).
+     */
+    public function placePrimary(User $provider, ServiceRequest $serviceRequest, User $technician, ?JobPartnerOffer $offer = null): JobAssignment
+    {
+        $technicianUserId = $technician->id;
+
+        $assignment = DB::transaction(function () use ($provider, $serviceRequest, $technicianUserId, $offer) {
+            $current = JobAssignment::where('service_request_id', $serviceRequest->id)
+                ->where('provider_id', $provider->id)
+                ->primary()
+                ->lockForUpdate()
+                ->first();
+
+            if ($current?->partner_offer_id && $current->technician_id !== $technicianUserId) {
+                app(PartnerOffers::class)->release($current, 'replaced as lead technician');
+            }
+
+            // A helper promoted to primary leaves the helper list.
+            JobAssignment::where('service_request_id', $serviceRequest->id)
+                ->where('technician_id', $technicianUserId)
+                ->where('is_primary', false)
+                ->delete();
+
             $assignment = JobAssignment::updateOrCreate(
                 [
                     'service_request_id' => $serviceRequest->id,
                     'provider_id' => $provider->id,
+                    'is_primary' => true,
                 ],
                 [
                     'technician_id' => $technicianUserId,
+                    'partner_offer_id' => $offer?->id,
                     'assigned_at' => now(),
-                    'status' => JobAssignmentStatus::Assigned,
+                    'accepted_at' => $offer ? now() : null,
+                    'arrived_at' => null,
+                    'status' => $offer ? JobAssignmentStatus::Accepted : JobAssignmentStatus::Assigned,
                 ]
             );
 
-            $serviceRequest->update(['status' => ServiceRequestStatus::Assigned]);
+            if ($serviceRequest->status !== ServiceRequestStatus::InProgress) {
+                $serviceRequest->update(['status' => ServiceRequestStatus::Assigned]);
+            }
 
             ProviderJobRequest::where('service_request_id', $serviceRequest->id)
                 ->where('provider_id', $provider->id)
@@ -149,10 +183,10 @@ class ProviderJobDispatch
             eventId: $serviceRequest->request_number.'_tech_assigned_cust_'.$technicianUserId.'_'.now()->timestamp
         );
 
-        $this->email->sendRequestAcceptedOrAssignedToCustomer($serviceRequest, $provider, $techProfile->user);
+        $this->email->sendRequestAcceptedOrAssignedToCustomer($serviceRequest, $provider, $technician);
 
-        // A provider who assigns the job to themselves needs no "new assignment" alert.
-        if ($technicianUserId !== $provider->id) {
+        // A provider who assigns the job to themselves, or a pro who just accepted it, needs no "new assignment" alert.
+        if ($technicianUserId !== $provider->id && ! $offer) {
             $this->push->send(
                 userId: $technicianUserId,
                 title: 'New Job Assignment',
@@ -162,10 +196,139 @@ class ProviderJobDispatch
                 eventId: $serviceRequest->request_number.'_tech_assigned_tech_'.$technicianUserId.'_'.now()->timestamp
             );
 
-            $this->email->sendTechnicianAssignedToTechnician($serviceRequest, $techProfile->user, $provider);
+            $this->email->sendTechnicianAssignedToTechnician($serviceRequest, $technician, $provider);
         }
 
         return $assignment;
+    }
+
+    /**
+     * Add one of the provider's technicians to the job's crew as a helper. The job needs a primary first.
+     *
+     * @throws ProviderActionException
+     */
+    public function addHelper(User $provider, ServiceRequest $serviceRequest, int $technicianUserId): JobAssignment
+    {
+        $primary = $this->assertCrewCanChange($provider, $serviceRequest);
+
+        if ($primary->technician_id === $technicianUserId) {
+            throw new ProviderActionException('This technician is already the primary technician on this job.');
+        }
+
+        $techProfile = $this->technicians->findAssignable($provider, $technicianUserId);
+
+        if (! $techProfile) {
+            throw new ProviderActionException('Selected technician is inactive or does not belong to your organization.');
+        }
+
+        return $this->placeHelper($provider, $serviceRequest, $techProfile->user, $primary);
+    }
+
+    /**
+     * Put a technician on the job's crew as a helper (the company's own, or a partner pro hired through an offer).
+     *
+     * @throws ProviderActionException when they are already on the crew.
+     */
+    public function placeHelper(User $provider, ServiceRequest $serviceRequest, User $technician, JobAssignment $primary, ?JobPartnerOffer $offer = null): JobAssignment
+    {
+        $technicianUserId = $technician->id;
+
+        $existing = JobAssignment::where('service_request_id', $serviceRequest->id)
+            ->where('technician_id', $technicianUserId)
+            ->where('is_primary', false)
+            ->first();
+
+        if ($existing && $existing->status !== JobAssignmentStatus::Declined) {
+            throw new ProviderActionException('This technician is already on the crew.');
+        }
+
+        $helper = $existing ?? new JobAssignment([
+            'service_request_id' => $serviceRequest->id,
+            'provider_id' => $provider->id,
+            'technician_id' => $technicianUserId,
+            'is_primary' => false,
+        ]);
+        $helper->fill([
+            'partner_offer_id' => $offer?->id,
+            'assigned_at' => now(),
+            'accepted_at' => $offer ? now() : null,
+            'arrived_at' => null,
+            'status' => $offer ? JobAssignmentStatus::Accepted : JobAssignmentStatus::Assigned,
+        ])->save();
+
+        if ($technicianUserId !== $provider->id && ! $offer) {
+            $this->push->send(
+                userId: $technicianUserId,
+                title: 'Added to a crew',
+                body: "You are helping on {$serviceRequest->request_number}. {$primary->technician?->name} leads the job.",
+                type: NotificationType::Booking->value,
+                data: ['type' => 'booking', 'booking_id' => $serviceRequest->request_number, 'screen' => 'booking_details'],
+                eventId: $serviceRequest->request_number.'_crew_added_'.$technicianUserId.'_'.now()->timestamp
+            );
+        }
+
+        return $helper;
+    }
+
+    /**
+     * Take a helper off the job's crew.
+     *
+     * @throws ProviderActionException
+     */
+    public function removeHelper(User $provider, ServiceRequest $serviceRequest, int $technicianUserId): void
+    {
+        $this->assertCrewCanChange($provider, $serviceRequest);
+
+        $helper = JobAssignment::where('service_request_id', $serviceRequest->id)
+            ->where('provider_id', $provider->id)
+            ->where('technician_id', $technicianUserId)
+            ->helpers()
+            ->first();
+
+        if (! $helper) {
+            throw new ProviderActionException('This technician is not on the crew.', 404);
+        }
+
+        if ($helper->partner_offer_id) {
+            app(PartnerOffers::class)->release($helper, 'removed from the crew');
+        }
+
+        $helper->update(['status' => JobAssignmentStatus::Declined]);
+
+        if ($technicianUserId !== $provider->id) {
+            $this->push->send(
+                userId: $technicianUserId,
+                title: 'Removed from a crew',
+                body: "You are no longer helping on {$serviceRequest->request_number}.",
+                type: NotificationType::Booking->value,
+                data: ['type' => 'booking', 'booking_id' => $serviceRequest->request_number],
+                eventId: $serviceRequest->request_number.'_crew_removed_'.$technicianUserId.'_'.now()->timestamp
+            );
+        }
+    }
+
+    /**
+     * The primary assignment, when the crew may still change: the provider is on the job, it has a primary, and it is not closed.
+     *
+     * @throws ProviderActionException
+     */
+    private function assertCrewCanChange(User $provider, ServiceRequest $serviceRequest): JobAssignment
+    {
+        if (! $this->requests->isInvolved($provider, $serviceRequest)) {
+            throw new ProviderActionException('This service request is not assigned to your organization.', 403);
+        }
+
+        if (in_array($serviceRequest->status, [ServiceRequestStatus::Completed, ServiceRequestStatus::Cancelled], true)) {
+            throw new ProviderActionException('The crew cannot change on a closed job.');
+        }
+
+        $primary = $this->requests->assignmentFor($provider, $serviceRequest);
+
+        if (! $primary) {
+            throw new ProviderActionException('Assign a primary technician first.');
+        }
+
+        return $primary;
     }
 
     /**

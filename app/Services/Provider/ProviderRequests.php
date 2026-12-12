@@ -4,6 +4,7 @@ namespace App\Services\Provider;
 
 use App\Models\JobAssignment;
 use App\Models\JobInspection;
+use App\Models\JobPartnerOffer;
 use App\Models\JobProgress;
 use App\Models\ProviderBid;
 use App\Models\ProviderJobRequest;
@@ -167,6 +168,12 @@ class ProviderRequests
                 ->where('provider_id', $provider->id)
                 ->first(),
             'assignment' => $this->assignmentFor($provider, $serviceRequest),
+            'crew' => $this->crewFor($provider, $serviceRequest),
+            'partnerOffers' => JobPartnerOffer::with('pro')
+                ->where('service_request_id', $serviceRequest->id)
+                ->where('company_id', $provider->id)
+                ->latest('id')
+                ->get(),
             'technicians' => $this->technicians->assignable($provider),
             'quote' => Quote::with(['items', 'technician'])
                 ->where('service_request_id', $serviceRequest->id)
@@ -191,19 +198,36 @@ class ProviderRequests
         return JobAssignment::with('technician')
             ->where('service_request_id', $serviceRequest->id)
             ->where('provider_id', $provider->id)
+            ->primary()
             ->first();
+    }
+
+    /**
+     * Helpers on the provider's crew for a service request (the primary is assignmentFor()).
+     *
+     * @return Collection<int, JobAssignment>
+     */
+    public function crewFor(User $provider, ServiceRequest $serviceRequest): Collection
+    {
+        return JobAssignment::with('technician')
+            ->where('service_request_id', $serviceRequest->id)
+            ->where('provider_id', $provider->id)
+            ->helpers()
+            ->oldest('id')
+            ->get();
     }
 
     /**
      * Live location of the technician assigned to the provider's request, or null when none is assigned.
      *
-     * @return array{technician_id: int, technician_name: string, technician_email: ?string, technician_phone: string, duty_status: string, assignment_status: string, latitude: float, longitude: float, destination_latitude: float, destination_longitude: float, destination_address: string, last_updated: string}|null
+     * @return array{technician_id: int, technician_name: string, technician_email: ?string, technician_phone: string, duty_status: string, assignment_status: string, latitude: ?float, longitude: ?float, destination_latitude: float, destination_longitude: float, destination_address: string, last_updated: ?string}|null
      */
     public function technicianLocation(User $provider, ServiceRequest $serviceRequest): ?array
     {
         $assignment = JobAssignment::with(['technician.technicianProfile'])
             ->where('service_request_id', $serviceRequest->id)
             ->where('provider_id', $provider->id)
+            ->primary()
             ->first();
 
         if (! $assignment || ! $assignment->technician) {
@@ -216,9 +240,10 @@ class ProviderRequests
         $destLat = (float) ($serviceRequest->latitude ?? 12.9716);
         $destLng = (float) ($serviceRequest->longitude ?? 77.5946);
 
-        // Until the technician shares a location, show them just off the destination.
-        $techLat = $profile?->current_latitude !== null ? (float) $profile->current_latitude : ($destLat - 0.012);
-        $techLng = $profile?->current_longitude !== null ? (float) $profile->current_longitude : ($destLng - 0.009);
+        // Null until the technician shares a location: never show an invented position.
+        $hasLocation = $profile?->current_latitude !== null && $profile?->current_longitude !== null;
+        $techLat = $hasLocation ? (float) $profile->current_latitude : null;
+        $techLng = $hasLocation ? (float) $profile->current_longitude : null;
 
         $statusVal = is_object($assignment->status) ? $assignment->status->value : (string) $assignment->status;
 
@@ -234,7 +259,7 @@ class ProviderRequests
             'destination_latitude' => $destLat,
             'destination_longitude' => $destLng,
             'destination_address' => $serviceRequest->address_line ?? 'Service Location',
-            'last_updated' => $profile?->last_location_at ? $profile->last_location_at->diffForHumans() : 'Just now',
+            'last_updated' => $hasLocation ? ($profile->last_location_at?->diffForHumans() ?? 'Just now') : null,
         ];
     }
 

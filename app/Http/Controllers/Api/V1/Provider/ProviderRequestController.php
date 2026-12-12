@@ -49,7 +49,7 @@ class ProviderRequestController extends Controller
             if ($serviceRequest->relationLoaded('jobAssignments')) {
                 $serviceRequest->setRelation(
                     'providerAssignment',
-                    $serviceRequest->jobAssignments->firstWhere('provider_id', $provider->id),
+                    $serviceRequest->jobAssignments->where('is_primary', true)->firstWhere('provider_id', $provider->id),
                 );
             }
 
@@ -104,6 +104,30 @@ class ProviderRequestController extends Controller
             'message' => 'Technician assigned successfully.',
             'data' => $assignment,
         ]);
+    }
+
+    /**
+     * Add a helper to the job's crew; returns the booking detail.
+     */
+    public function addHelper(AssignTechnicianRequest $request, string $id, ProviderJobDispatch $dispatch): JsonResponse
+    {
+        $dispatch->addHelper(
+            $request->user(),
+            $this->requests->findInvolved($request->user(), $id),
+            (int) $request->validated('technician_id'),
+        );
+
+        return $this->detailResponse($request, $id, 'Helper added to the crew.');
+    }
+
+    /**
+     * Take a helper off the job's crew; returns the booking detail.
+     */
+    public function removeHelper(Request $request, string $id, int $technician, ProviderJobDispatch $dispatch): JsonResponse
+    {
+        $dispatch->removeHelper($request->user(), $this->requests->findInvolved($request->user(), $id), $technician);
+
+        return $this->detailResponse($request, $id, 'Helper removed from the crew.');
     }
 
     public function technicianLocation(Request $request, string $id): JsonResponse

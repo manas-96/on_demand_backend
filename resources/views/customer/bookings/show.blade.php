@@ -252,6 +252,9 @@
                     </div>
                     <div class="flex gap-3 text-sm"><x-customer.icon name="calendar" :size="18" class="flex-none text-muted" /><span><strong>{{ $schedule['date'] }}</strong><br><span class="text-body">{{ $schedule['window'] }}</span></span></div>
                     <div class="flex gap-3 text-sm"><x-customer.icon name="pin" :size="18" class="flex-none text-muted" /><span class="text-body">{{ $booking['address'] }}</span></div>
+                    @if ($booking['booked_for'])
+                        <div class="flex gap-3 text-sm"><x-customer.icon name="user" :size="18" class="flex-none text-muted" /><span class="text-body">Booked for {{ $booking['booked_for'] }}</span></div>
+                    @endif
                     <div class="flex gap-3 text-sm"><x-customer.icon name="clipboard" :size="18" class="flex-none text-muted" /><span class="text-body">Urgency: {{ $booking['urgency'] }}</span></div>
                     @if ($schedule['can_reschedule'] && $schedule['reschedule_until'])
                         <span class="text-[13px] text-muted">You can change the time until {{ $schedule['reschedule_until'] }}.</span>

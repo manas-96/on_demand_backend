@@ -420,7 +420,7 @@ class BookingPaymentService
                 'service_request_id' => $serviceRequest->id,
                 'customer_id' => $serviceRequest->customer_id,
                 'provider_id' => $invoice->provider_id,
-                'technician_id' => $serviceRequest->jobAssignments()->latest()->value('technician_id'),
+                'technician_id' => $serviceRequest->jobAssignments()->primary()->latest()->value('technician_id'),
                 'amount' => $tipAmount,
                 'status' => 'paid',
                 'paid_at' => now(),

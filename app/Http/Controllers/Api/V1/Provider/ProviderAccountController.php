@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Api\V1\Provider;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Provider\UpdateProviderPasswordRequest;
 use App\Http\Requests\Provider\UpdateProviderProfileRequest;
+use App\Http\Requests\Provider\UpgradeToCompanyRequest;
 use App\Http\Resources\Provider\ProviderAccountResource;
 use App\Http\Resources\Provider\TechnicianResource;
 use App\Models\TechnicianProfile;
 use App\Services\Provider\ProviderAccount;
+use App\Services\Provider\ProviderRegistration;
 use App\Services\Provider\ProviderTechnicians;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -44,6 +46,26 @@ class ProviderAccountController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Password updated successfully.',
+        ]);
+    }
+
+    /**
+     * An independent pro starts hiring: switch to a company account (multipart: company_name,
+     * business_registration, documents_liability_insurance, documents_business_registration).
+     */
+    public function upgradeToCompany(UpgradeToCompanyRequest $request, ProviderRegistration $registration): JsonResponse
+    {
+        $registration->upgradeToCompany(
+            $request->user()->providerProfile,
+            $request->validated('company_name'),
+            $request->validated('business_registration'),
+            $request->documents(),
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Your account is now a company. You can add technicians to your team.',
+            'data' => new ProviderAccountResource($request->user()->fresh('providerProfile')),
         ]);
     }
 

@@ -13,8 +13,10 @@ use App\Models\SystemSetting;
 use App\Models\User;
 use App\Notifications\VerifyEmailOtpNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ProviderRegistrationTest extends TestCase
@@ -35,6 +37,7 @@ class ProviderRegistrationTest extends TestCase
 
         Mail::fake();
         Notification::fake();
+        Storage::fake('local');
 
         $this->parent = ServiceCategory::create(['name' => 'HVAC', 'slug' => 'hvac', 'is_active' => true]);
         $this->child = ServiceCategory::create(['name' => 'AC Repair', 'slug' => 'ac-repair', 'is_active' => true, 'parent_id' => $this->parent->id]);
@@ -191,6 +194,10 @@ class ProviderRegistrationTest extends TestCase
             'password' => 'password123',
             'password_confirmation' => 'password123',
             'categories' => [$this->parent->id, $this->child->id],
+            'provider_type' => 'company',
+            'documents_government_id' => UploadedFile::fake()->create('id.pdf', 200, 'application/pdf'),
+            'documents_liability_insurance' => UploadedFile::fake()->create('coi.pdf', 200, 'application/pdf'),
+            'documents_business_registration' => UploadedFile::fake()->create('ein.pdf', 200, 'application/pdf'),
         ], $overrides);
     }
 

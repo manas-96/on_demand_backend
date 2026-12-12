@@ -380,4 +380,21 @@ class ApiAuthTest extends TestCase
         $response->assertStatus(422);
         $response->assertJsonPath('success', false);
     }
+
+    public function test_providers_and_technicians_cannot_sign_up_through_customer_registration(): void
+    {
+        Notification::fake();
+
+        foreach (['provider', 'technician', 'admin'] as $role) {
+            $this->postJson('/api/v1/auth/register', [
+                'name' => 'Sneaky',
+                'email' => "sneaky-{$role}@example.com",
+                'password' => 'secret12345',
+                'password_confirmation' => 'secret12345',
+                'role' => $role,
+            ])->assertUnprocessable()->assertJsonValidationErrors(['role']);
+        }
+
+        $this->assertDatabaseMissing('users', ['name' => 'Sneaky']);
+    }
 }

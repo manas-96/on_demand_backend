@@ -56,6 +56,9 @@ class CustomerProviderController extends Controller
                 'user_id' => $provider->user_id,
                 'name' => $provider->user?->name ?? 'Service Specialist',
                 'company_name' => $provider->company_name,
+                // An independent pro does the job themselves (shown as "Independent pro").
+                'provider_type' => $provider->provider_type?->value ?? 'company',
+                'is_independent' => $provider->isIndividual(),
                 'address' => $provider->address,
                 'rating' => $stat['rating'],
                 'reviews_count' => $stat['reviews'],

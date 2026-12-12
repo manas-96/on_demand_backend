@@ -2,16 +2,19 @@
 
 use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Api\V1\Auth\AuthController;
+use App\Http\Controllers\Api\V1\Auth\ProviderRegistrationController;
 use App\Http\Controllers\Api\V1\ChatNotificationController;
 use App\Http\Controllers\Api\V1\Customer\CustomerAddressController;
 use App\Http\Controllers\Api\V1\Customer\CustomerCategoryController;
 use App\Http\Controllers\Api\V1\Customer\CustomerProviderController;
 use App\Http\Controllers\Api\V1\Customer\CustomerRequestController;
 use App\Http\Controllers\Api\V1\DeviceTokenController;
+use App\Http\Controllers\Api\V1\Provider\PartnerOfferController;
 use App\Http\Controllers\Api\V1\Provider\ProviderAccountController;
 use App\Http\Controllers\Api\V1\Provider\ProviderBidController;
 use App\Http\Controllers\Api\V1\Provider\ProviderDashboardController;
 use App\Http\Controllers\Api\V1\Provider\ProviderEarningController;
+use App\Http\Controllers\Api\V1\Provider\ProviderPayoutController;
 use App\Http\Controllers\Api\V1\Provider\ProviderQuoteController;
 use App\Http\Controllers\Api\V1\Provider\ProviderRequestController;
 use App\Http\Controllers\Api\V1\Provider\ProviderSupportController;
@@ -37,7 +40,8 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
 
     // Public Auth & Settings
-    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:30,1');
+    Route::post('/provider/register', [ProviderRegistrationController::class, 'register'])->middleware('throttle:5,10');
     Route::post('/auth/verify-email-otp', [AuthController::class, 'verifyEmailOtp']);
     Route::post('/auth/resend-email-otp', [AuthController::class, 'resendEmailOtp'])->middleware('throttle:3,1');
     Route::post('/auth/login', [AuthController::class, 'login']);
@@ -130,6 +134,14 @@ Route::prefix('v1')->group(function () {
             Route::get('/requests/{id}', [ProviderRequestController::class, 'show']);
             Route::post('/requests/{id}/accept', [ProviderRequestController::class, 'accept']);
             Route::post('/requests/{id}/assign-technician', [ProviderRequestController::class, 'assignTechnician']);
+            Route::post('/requests/{id}/crew', [ProviderRequestController::class, 'addHelper']);
+            Route::delete('/requests/{id}/crew/{technician}', [ProviderRequestController::class, 'removeHelper'])->whereNumber('technician');
+            Route::get('/requests/{id}/partner-candidates', [PartnerOfferController::class, 'candidates']);
+            Route::post('/requests/{id}/partner-offers', [PartnerOfferController::class, 'store'])->middleware('throttle:20,1');
+            Route::post('/partner-offers/{offer}/withdraw', [PartnerOfferController::class, 'withdraw'])->whereNumber('offer');
+            Route::get('/job-offers', [PartnerOfferController::class, 'inbox']);
+            Route::post('/job-offers/{offer}/accept', [PartnerOfferController::class, 'accept'])->whereNumber('offer');
+            Route::post('/job-offers/{offer}/decline', [PartnerOfferController::class, 'decline'])->whereNumber('offer');
             Route::get('/requests/{id}/technician-location', [ProviderRequestController::class, 'technicianLocation']);
             Route::get('/requests/{id}/invoice/download', [ProviderRequestController::class, 'downloadInvoice']);
             Route::post('/requests/{requestId}/bid', [ProviderBidController::class, 'submitBid']);
@@ -143,9 +155,15 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/earnings', [ProviderEarningController::class, 'index']);
 
+            Route::get('/payouts', [ProviderPayoutController::class, 'index']);
+            Route::get('/payouts/history', [ProviderPayoutController::class, 'history']);
+            Route::post('/payouts', [ProviderPayoutController::class, 'store'])->middleware('throttle:10,1');
+            Route::put('/payout-account', [ProviderPayoutController::class, 'updateAccount'])->middleware('throttle:10,1');
+
             Route::get('/profile', [ProviderAccountController::class, 'show']);
             Route::put('/profile', [ProviderAccountController::class, 'update']);
             Route::put('/profile/password', [ProviderAccountController::class, 'updatePassword']);
+            Route::post('/profile/upgrade-to-company', [ProviderAccountController::class, 'upgradeToCompany']);
             Route::get('/self-technician', [ProviderAccountController::class, 'selfTechnician']);
             Route::put('/self-technician', [ProviderAccountController::class, 'updateSelfTechnician']);
 

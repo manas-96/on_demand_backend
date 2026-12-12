@@ -75,10 +75,11 @@ class CustomerHomePageTest extends TestCase
 
         $this->get('/')
             ->assertOk()
-            ->assertSee('Reliable help for every job around your home.')
+            ->assertSee('Great help for your home.')
             ->assertSee('Cleaning &amp; Organization', false)
-            ->assertSee('1 service · deposit $250')
-            ->assertSee('deposit $399.50')
+            ->assertSee('Deep Cleaning')
+            ->assertSee('Book with a $250 deposit, credited to your final bill.')
+            ->assertSee('Pest Control')
             ->assertDontSee('Hidden Category')
             ->assertSee('Spring cleaning week')
             ->assertSee('Most popular')
@@ -86,7 +87,9 @@ class CustomerHomePageTest extends TestCase
             ->assertDontSee('Old promo')
             ->assertSee('How a deep clean works')
             ->assertSee('DGwr0E2KZPk')
-            ->assertSee('HOW IT WORKS');
+            ->assertSee('Booking should feel this simple')
+            ->assertSee('How does the booking deposit work?')
+            ->assertSee('For professionals');
     }
 
     public function test_signed_in_home_greets_the_customer_and_leads_with_ongoing_bookings(): void
@@ -110,11 +113,26 @@ class CustomerHomePageTest extends TestCase
             ->assertSee(route('customer.bookings.show', 'SR-ONGOING-1'))
             ->assertDontSee('SR-DONE-1')
             ->assertDontSee('SR-SOMEONE-ELSE')
-            ->assertDontSee('HOW IT WORKS')
+            ->assertSee('My bookings')
+            ->assertDontSee('Booking should feel this simple')
+            ->assertDontSee('How does the booking deposit work?')
             ->getContent();
 
         // The customer's booking comes before the promotion, as in the app.
         $this->assertLessThan(strpos($html, 'Spring cleaning week'), strpos($html, 'SR-ONGOING-1'));
+    }
+
+    public function test_categories_after_the_first_six_are_offered_as_chips(): void
+    {
+        foreach (range(1, 6) as $n) {
+            ServiceCategory::create(['name' => "Extra Category {$n}", 'slug' => "extra-{$n}", 'is_active' => true]);
+        }
+
+        $html = $this->get('/')->assertOk()->getContent();
+
+        // Categories are ordered by the catalog; the eighth active one lands after the chip prompt.
+        $this->assertStringContainsString('Looking for something else?', $html);
+        $this->assertGreaterThan(strpos($html, 'Looking for something else?'), strrpos($html, route('customer.services.show', 'extra-6')));
     }
 
     public function test_signed_in_customer_without_an_address_is_offered_to_add_one(): void
@@ -141,7 +159,7 @@ class CustomerHomePageTest extends TestCase
         $this->get('/?q=helicopter')
             ->assertOk()
             ->assertSee('No services or categories found')
-            ->assertDontSee('Service categories');
+            ->assertDontSee('See all services');
     }
 
     public function test_category_icons_follow_keywords(): void

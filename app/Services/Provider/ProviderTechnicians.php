@@ -3,6 +3,7 @@
 namespace App\Services\Provider;
 
 use App\Enums\JobAssignmentStatus;
+use App\Enums\ProviderType;
 use App\Enums\ServiceRequestStatus;
 use App\Enums\UserRole;
 use App\Exceptions\ProviderActionException;
@@ -70,6 +71,21 @@ class ProviderTechnicians
      */
     public function create(User $provider, array $attributes): TechnicianProfile
     {
+        if ($provider->providerProfile?->isIndividual()) {
+            throw new ProviderActionException('Independent pros do the jobs themselves. Switch your account to a company to add technicians.', 403, ['code' => 'individual_provider']);
+        }
+
+        // Someone registered as an independent pro can't also join a company's team.
+        $isIndependentPro = User::where('role', UserRole::Provider->value)
+            ->where(fn ($query) => $query->where('email', $attributes['email'])
+                ->when(filled($attributes['phone'] ?? null), fn ($q) => $q->orWhere('phone', $attributes['phone'])))
+            ->whereHas('providerProfile', fn ($query) => $query->where('provider_type', ProviderType::Individual->value))
+            ->exists();
+
+        if ($isIndependentPro) {
+            throw new ProviderActionException('This person is registered as an independent pro and can\'t also join a company\'s team.');
+        }
+
         return DB::transaction(function () use ($provider, $attributes) {
             $technicianUser = User::create([
                 'name' => $attributes['name'],
@@ -155,6 +171,10 @@ class ProviderTechnicians
      */
     public function disableSelf(User $provider): void
     {
+        if ($provider->providerProfile?->isIndividual()) {
+            throw new ProviderActionException('Independent pros always do their own jobs, so this stays on.', 403, ['code' => 'individual_provider']);
+        }
+
         $profile = $this->selfProfile($provider);
 
         if (! $profile) {

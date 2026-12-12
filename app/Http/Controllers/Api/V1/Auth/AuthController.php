@@ -9,6 +9,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Resources\UserResource;
 use App\Models\User;
+use App\Services\CustomerSignupLimit;
+use App\Services\EmailNotificationService;
 use App\Services\EmailOtpService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,32 +25,36 @@ class AuthController extends Controller
     /**
      * Register a new customer user and send email OTP.
      */
-    public function register(Request $request): JsonResponse
+    public function register(Request $request, CustomerSignupLimit $signupLimit): JsonResponse
     {
-        $requestedRole = in_array($request->input('role'), ['customer', 'provider', 'technician'], true)
-            ? $request->input('role')
-            : UserRole::Customer->value;
-
+        // Customers only: providers sign up at POST /api/v1/provider/register (with their documents), and
+        // technicians are added by their provider. Either would otherwise get an account with no profile.
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             // The same email/phone may be reused for a different role (separate account).
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->where('role', $requestedRole)],
-            'phone' => ['nullable', 'string', 'max:50', Rule::unique('users', 'phone')->where('role', $requestedRole)],
+            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->where('role', UserRole::Customer->value)],
+            'phone' => ['nullable', 'string', 'max:50', Rule::unique('users', 'phone')->where('role', UserRole::Customer->value)],
             'password' => ['required', 'string', Password::defaults(), 'confirmed'],
-            'role' => ['nullable', 'string', 'in:customer,provider,technician'],
+            'role' => ['nullable', 'string', Rule::in([UserRole::Customer->value])],
+        ], [
+            'role.in' => 'Only customers can sign up here. Providers register with POST /api/v1/provider/register; technicians are added by their provider.',
         ]);
 
-        $roleValue = $validated['role'] ?? UserRole::Customer->value;
+        if ($refusal = $signupLimit->refusal($request)) {
+            return response()->json(['success' => false, 'message' => $refusal], 429);
+        }
 
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
             'phone' => $validated['phone'] ?? null,
             'password' => Hash::make($validated['password']),
-            'role' => UserRole::from($roleValue),
+            'role' => UserRole::Customer,
             'is_active' => true,
             'email_verified_at' => null,
         ]);
+
+        $signupLimit->recordSignup($request);
 
         $this->emailOtps->send($user, EmailOtpPurpose::Verification);
 
@@ -86,7 +92,13 @@ class AuthController extends Controller
             return $failure;
         }
 
+        $wasUnverified = ! $user->hasVerifiedEmail();
         $user->markEmailAsVerified();
+
+        // A newly registered provider (app sign-up) is now ready for admin review, as on the web.
+        if ($wasUnverified && $user->providerProfile && ! $user->providerProfile->is_approved) {
+            app(EmailNotificationService::class)->sendProviderRegisteredToAdmins($user->providerProfile);
+        }
 
         $token = $user->createToken('mobile_device_token')->plainTextToken;
 

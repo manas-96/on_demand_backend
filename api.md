@@ -86,12 +86,20 @@ Accept: application/json
 
 ### Accounts and roles
 - One email (or phone) can own **one account per role**: e.g. `x@x.com` can be a customer and a provider at the same time, but never two customers. These are separate accounts with separate passwords, OTP codes and tokens.
-- Send `role` (`customer` | `provider` | `technician` | `admin`) with **every** auth call — `register`, `login`, `verify-email-otp`, `resend-email-otp`, `forgot-password`, `reset-password` — so the backend picks the right account. If `role` is omitted and the email has several accounts, the customer account is used (for older app builds).
+- Send `role` (`customer` | `provider` | `technician` | `admin`) with **every** auth call — `register` (only `customer` is accepted), `login`, `verify-email-otp`, `resend-email-otp`, `forgot-password`, `reset-password` — so the backend picks the right account. If `role` is omitted and the email has several accounts, the customer account is used (for older app builds).
 - Login with the right password for a *different* role returns `403` "Access denied. Account is not registered as a {role}."
 - The provider web panel signs in admin/provider accounts only (admin first if an email has both).
 - A customer's request is never offered to a provider company owned by the same email, and a direct request to it is rejected with `422` "You cannot book your own company."
 
 ## 2. Authentication APIs
+
+### POST `/api/v1/auth/register`
+- **Scenario**: Customer sign-up (customer app). Customers only: providers use [`POST /api/v1/provider/register`](#post-apiv1providerregister) and technicians are added by their provider.
+- **Payload**: `name` *(required)*, `email` *(required, unique among customers)*, `phone` *(optional, unique among customers)*, `password` + `password_confirmation`, `role` *(optional, only `customer`)*.
+- **Success (`201`)**: `{ "success": true, "message": "Registration successful. A verification code has been sent to your email address.", "data": { "email": "john@example.com", "requires_verification": true } }`. Then `POST /api/v1/auth/verify-email-otp` returns the token.
+- **Errors**: `422`; `role` other than `customer` fails with `errors.role`. `429` with `success: false` and a `message` when 5 accounts were already created from the same network in the last hour (shared with the web sign-up; mistakes don't count), or after 30 requests in a minute.
+
+---
 
 ### POST `/api/v1/auth/login`
 - **Scenario**: User (Customer, Provider, or Technician) logs in with email and password to obtain a Sanctum access token.
@@ -244,6 +252,8 @@ Every other `/customer/*` endpoint (bookings, addresses, payments, reviews) stil
       "user_id": 43,
       "name": "Tarak Banerjee",
       "company_name": "Ycrainx",
+      "provider_type": "company",
+      "is_independent": false,
       "address": "12 Park Street",
       "rating": "4.5",
       "reviews_count": 2,
@@ -259,6 +269,7 @@ Every other `/customer/*` endpoint (bookings, addresses, payments, reviews) stil
   ]
 }
 ```
+- `is_independent: true` marks an independent pro (one person, `company_name` is their own name): show an "Independent pro" badge.
 - `user_id` is the provider's account id: send it as `target_provider_id` to book this provider directly. (`provider_id` is the provider profile id and is **not** accepted there.)
 - `rating` is the average review score with one decimal, or `null` when the provider has no reviews yet (show "New"). `reviews_count` counts reviews; `jobs_count` counts completed jobs.
 
@@ -325,6 +336,10 @@ Every other `/customer/*` endpoint (bookings, addresses, payments, reviews) stil
   - `preferred_end_time` *(string, optional, format: HH:MM)*: Window end time.
   - `priority` *(string, optional, in: low, normal, high, urgent)*: Priority level.
   - `timezone` *(string, optional, IANA zone e.g. `America/Chicago`)*: Customer's zone. Defaults to the `X-Timezone` header, then `DISPLAY_TIMEZONE`.
+  - `is_for_other` *(boolean, optional, default false)*: Booking for someone else. The caller stays the owner: they approve quotes and extra charges, pay, chat and review.
+  - `contact_name` *(string, required if `is_for_other` is true, max: 120)*: Name of the person the technician meets on site.
+  - `contact_phone` *(string, required if `is_for_other` is true, 7-20 chars of digits, spaces, `+`, `-`, `()`)*: Their phone number.
+  - When `is_for_other` is false or missing, `contact_name` / `contact_phone` sent by the client are ignored and the booker's own name and phone are stored instead, so the on-site contact is always filled.
 - **Request Example**:
 ```json
 {
@@ -338,7 +353,10 @@ Every other `/customer/*` endpoint (bookings, addresses, payments, reviews) stil
   "preferred_date": "2026-09-06",
   "preferred_start_time": "10:00",
   "preferred_end_time": "12:00",
-  "priority": "normal"
+  "priority": "normal",
+  "is_for_other": true,
+  "contact_name": "Anita Sharma",
+  "contact_phone": "+1 555 010 0099"
 }
 ```
 - **Success Response (`201 Created`)**:
@@ -365,6 +383,9 @@ Every other `/customer/*` endpoint (bookings, addresses, payments, reviews) stil
     "address_line": "742 Evergreen Terrace, Sector 4",
     "latitude": 28.6139,
     "longitude": 77.209,
+    "is_for_other": true,
+    "contact_name": "Anita Sharma",
+    "contact_phone": "+1 555 010 0099",
     "preferred_date": "2026-09-06",
     "priority": "normal",
     "status": "pending_payment",
@@ -679,7 +700,9 @@ The old `POST /customer/requests/{id}/pay`, `POST /customer/invoices/{invoiceId}
 The provider mobile app (inside the technician app) uses these; they mirror the provider web panel and share its services.
 
 ### Access, ids and errors
-- **Login**: `POST /api/v1/auth/login` with `"role": "provider"`. Providers cannot register from the app.
+- **Login**: `POST /api/v1/auth/login` with `"role": "provider"`.
+- **Sign-up**: [`POST /api/v1/provider/register`](#post-apiv1providerregister), then `POST /api/v1/auth/verify-email-otp` with `"role": "provider"` (returns the token and notifies admins). Until an admin approves the account, provider calls answer `provider_pending_approval`.
+- **Provider types**: `company` (has technicians) or `individual` ("Independent pro": one person who does every job). `provider_type` is in `auth/login`/`auth/me` (`user.provider.provider_type`) and in `GET /provider/profile`. An individual's own technician profile is switched on at approval and stays on; they cannot add technicians (`403`, `code: individual_provider`) until they [switch to a company](#post-apiv1providerprofileupgrade-to-company). A technician on a company's team cannot register as an individual, and a company cannot add someone registered as an individual.
 - **Headers**: `Authorization: Bearer <TOKEN>`, `Accept: application/json` on every call.
 - **Who may call**: active provider accounts with a verified email and an admin-approved company. Otherwise `403` with a `code`:
 
@@ -696,6 +719,33 @@ The provider mobile app (inside the technician app) uses these; they mirror the 
 - **`{id}` in `/requests/{id}/...`** is the **service request id** or its **request number** (e.g. `SR-20260905-8812`, as sent in push `booking_id`). It is never the invitation id. Bookings the provider is not invited to, targeted by, or assigned to return `404`.
 - **Business refusals** return `422` (or `403`) with `success: false` and a `message`; validation errors use Laravel's standard `422` `errors` object.
 - **Lists** return `data` plus `meta: { current_page, last_page, total }`; pass `page` and optionally `per_page` (max 50).
+
+---
+
+### POST `/api/v1/provider/register`
+- **Scenario**: A company or an independent pro signs up from the technician app (the web form at `/register/provider` takes the same fields).
+- **Auth**: Public. Throttled to 5 per 10 minutes. Send as `multipart/form-data`.
+- **Payload**:
+  - `provider_type` *(`company` | `individual`, default `company`)*
+  - `company_name` *(string, required for `company`)*; individuals are listed under `name`.
+  - `business_registration` *(string, optional, companies: registration / EIN number)*
+  - `name` *(required)*, `email` *(required, unique among providers)*, `phone` *(required for `individual`, unique among providers)*, `password` + `password_confirmation`
+  - `address` *(required)*, `latitude`, `longitude` *(required: the business / home base pin)*, `service_radius_km` *(1–500)*
+  - `categories[]` *(required, top-level service category ids; their sub-category services are included)*
+  - Documents (files, max 10 MB; jpg/png/webp, or pdf except the photo):
+
+| Field | `company` | `individual` |
+|---|---|---|
+| `documents_government_id` (government-issued photo ID) | required | required |
+| `documents_photo` (a photo of the person, image only) | — | required |
+| `documents_liability_insurance` (general liability insurance certificate, COI) | required | — |
+| `documents_business_registration` (business registration / EIN proof) | required | — |
+
+- **Success (`201`)**:
+```json
+{ "success": true, "message": "Registration received. Enter the code we emailed you; our team will then review your documents.", "data": { "email": "sam@example.com", "role": "provider", "provider_type": "individual", "requires_verification": true } }
+```
+- **Errors**: `422` validation (`errors` keyed by field, e.g. `documents_photo`). `email`/`phone` is refused for an individual when it belongs to a technician on a company's team.
 
 ---
 
@@ -742,6 +792,9 @@ The provider mobile app (inside the technician app) uses these; they mirror the 
   "address_line": "12 Market St",
   "latitude": 12.9716,
   "longitude": 77.5946,
+  "is_for_other": true,
+  "contact_name": "Anita Sharma",
+  "contact_phone": "+1 555 010 0099",
   "preferred_date": "2026-09-06",
   "preferred_start_time": "09:00:00",
   "preferred_end_time": "12:00:00",
@@ -798,7 +851,7 @@ The provider mobile app (inside the technician app) uses these; they mirror the 
 ---
 
 ### POST `/api/v1/provider/requests/{id}/assign-technician`
-- **Scenario**: Assign (or reassign) one of the provider's active, approved technicians. The booking becomes `assigned`; customer and technician are notified.
+- **Scenario**: Assign (or change) the **primary** technician: the one who leads the job (inspection, quote, completion). The booking becomes `assigned`; customer and technician are notified. Promoting a crew helper takes them off the helper list.
 - **Payload**: `technician_id` *(integer, required)*: the technician's **user id** (`user_id` in the technician object).
 - **Success Response (`200 OK`)**:
 ```json
@@ -840,6 +893,7 @@ The provider mobile app (inside the technician app) uses these; they mirror the 
 }
 ```
 With no technician assigned: `"data": { "assigned": false }`.
+Until the technician shares a location, `latitude`, `longitude` and `last_updated` are `null`: show "location not shared yet" instead of a marker.
 
 ---
 
@@ -881,6 +935,33 @@ With no technician assigned: `"data": { "assigned": false }`.
 
 ---
 
+### Payouts
+Customers pay Grab A Hand. Each paid job adds its net earnings to the provider's balance, **pending** for 7 days, then **available**. The provider requests the whole available balance; an admin sends it outside the app and marks it paid (or rejects it, returning the money to available).
+
+- **GET `/api/v1/provider/payouts`**: balance, payout account (masked) and recent payout requests.
+```json
+{
+  "success": true,
+  "message": "Payouts retrieved.",
+  "data": {
+    "balance": { "pending": 95.0, "available": 180.0, "requested": 0.0, "paid": 420.0, "minimum": 25.0, "hold_days": 7, "next_release_at": "2026-12-19T10:00:00+00:00", "can_request": true, "blocked_reason": null },
+    "payout_account": { "method": "bank_account", "method_label": "Bank account", "details": [ { "label": "Account holder name", "value": "Acme Repairs LLC" }, { "label": "Account number", "value": "•••• 9012" } ], "changed_at": null },
+    "payouts": [ { "id": 14, "amount": 100.0, "status": "paid", "status_label": "Paid", "method": "bank_account", "method_label": "Bank account", "requested_at": "…", "paid_on": "2026-12-12", "reference": "ACH-7781", "rejection_reason": null } ]
+  }
+}
+```
+  `can_request` is false with a `blocked_reason` to show (no payout account, a request already open, payout account changed in the last 48 hours, or available below `minimum`).
+- **GET `/api/v1/provider/payouts/history`**: money history, newest first, paginated (`per_page` ≤ 50). Each item: `{ id, type: "job_earning"|"adjustment", type_label, description, amount (signed), status: "pending"|"available"|"requested"|"paid_out", available_at, payout_id, request_number, created_at }`.
+- **POST `/api/v1/provider/payouts`**: request the whole available balance. `201` with the same `data` as GET. `422` with `message` when not allowed (the `blocked_reason`).
+- **PUT `/api/v1/provider/payout-account`**: `method` (`bank_account` | `paypal` | `zelle`) and `details`:
+  - `bank_account`: `account_holder`, `bank_name`, `routing_number` (9 digits), `account_number` (4–17 digits)
+  - `paypal`: `email`
+  - `zelle`: `account_holder`, `email_or_phone`
+
+  Returns the same `data` as GET. Changing an existing account pauses payout requests for 48 hours and emails the provider.
+
+---
+
 ### GET `/api/v1/provider/earnings`
 - **Scenario**: Earnings statement. Paid invoices of the provider's bookings are synced into the ledger on each call.
 - **Query Parameters**: `preset` *(`all` | `today` | `this_week` | `this_month` | `last_month`, default `all`)*; with `all`, optional `from_date` / `to_date` *(YYYY-MM-DD, provider-local dates)*; `search` *(request number or customer name)*.
@@ -907,11 +988,16 @@ With no technician assigned: `"data": { "assigned": false }`.
   "message": "Provider profile retrieved.",
   "data": {
     "id": 8, "name": "Ann Owner", "email": "ann@acme.test", "phone": "+15550002222", "avatar": null, "email_verified": true, "does_jobs": false,
+    "provider_type": "company", "can_manage_team": true,
     "company": { "company_name": "Acme Repairs", "business_registration": "REG-1", "address": "1 Main St", "service_radius_km": 25.0, "commission_percent": 10.0, "is_approved": true, "is_accepting_jobs": true }
   }
 }
 ```
-- **PUT `/api/v1/provider/profile`**: `name`, `email` *(unique among providers)*, `phone` *(optional)*, `company_name`, `business_registration` *(optional)*, `address`, `service_radius_km` *(1–500)*. Returns the profile.
+- **PUT `/api/v1/provider/profile`**: `name`, `email` *(unique among providers)*, `phone` *(optional)*, `company_name` *(companies only; an individual's listing name follows `name`)*, `business_registration` *(optional)*, `address`, `service_radius_km` *(1–500)*. Returns the profile.
+
+### POST `/api/v1/provider/profile/upgrade-to-company`
+- **Scenario**: An independent pro starts hiring. Only for `provider_type: individual` (otherwise `403`). Multipart: `company_name` *(required)*, `business_registration` *(optional)*, `documents_liability_insurance` and `documents_business_registration` *(required files; their photo ID is already on file)*.
+- **Success (`200`)**: the profile, now `provider_type: "company"`, `can_manage_team: true`. Jobs, earnings and reviews are kept; their own technician profile stays on (they may switch it off like any company).
 - **PUT `/api/v1/provider/profile/password`**: `current_password`, `password`, `password_confirmation`.
 
 ---
@@ -923,7 +1009,7 @@ A provider who works jobs themselves switches this on. They then appear in their
 { "success": true, "message": "\"I also do jobs\" status retrieved.", "data": { "enabled": true, "technician": { "id": 7, "user_id": 8, "is_self": true, "…": "technician object" } } }
 ```
 - **PUT `/api/v1/provider/self-technician`**: payload `enabled` *(boolean, required)*. Returns the same shape. Turning it back on restores the earlier profile.
-- **Errors**: `422` when switching off while jobs are still assigned to the provider (finish or reassign them first).
+- **Errors**: `422` when switching off while jobs are still assigned to the provider (finish or reassign them first); `403` `code: individual_provider` when an independent pro tries to switch it off.
 
 ---
 
@@ -981,8 +1067,42 @@ Callable by technicians and by providers with "I also do jobs" on (see section 4
 
 ---
 
+### Crew helpers
+A booking has one primary technician and optional helpers from the same provider. Helpers see the job, accept, check in (`arrive`) and post `progress`; `inspection`, `quote` and `complete` answer helpers with `403` and `code: "crew_helper"`. Completing the job completes the helpers' assignments; cancelling takes the whole crew off.
+
+- **POST `/api/v1/provider/requests/{id}/crew`**: `technician_id` (user id). Needs a primary first; not on a completed or cancelled job. Returns the booking detail (`message: "Helper added to the crew."`).
+- **DELETE `/api/v1/provider/requests/{id}/crew/{technicianUserId}`**: takes a helper off. Returns the booking detail.
+- Provider booking detail (`GET /api/v1/provider/requests/{id}`) adds `crew: [{ assignment_id, technician_id, name, phone, status }]` (helpers only; the primary is `assignment`) and `can_manage_crew`.
+- Technician job list and detail add `is_primary` and `crew: [{ technician_id, name, phone, is_primary, is_me, status }]` (primary first).
+- Customer booking resource adds `crew: [{ id, name }]` (helpers); `technician_*` fields are always the primary.
+
+---
+
+### Partner offers (company → independent pro)
+A company offers one of its jobs to independent pros for a fixed fee, as lead technician (`primary`) or `helper`. Offers sent together share a slot: the first pro to accept is assigned at once (no fleet check, no date lock) and the others become `superseded`. The company stays the customer's provider.
+
+Money: when the customer pays (the company's earning is recorded), the platform moves the fee from the company's balance to the pro's (`partner_fee` entries, held 7 days like earnings), plus the customer's tip if the pro led the job (`partner_tip`). No second commission. A pro taken off the job after arriving (replaced, removed, or the booking cancelled) gets the call-out fee instead (`callout_fee`).
+
+Offer object: `{ id, role, role_label, fee, callout_fee, message, status: sent|accepted|declined|withdrawn|superseded|released|expired, status_label, can_respond, can_withdraw, expires_at, responded_at, created_at, pro?: {id, name}, company?: {id, name}, job: { id, request_number, category, service, description, preferred_date, preferred_start_time, address_line (null for the pro until accepted), status } }`.
+
+Company (provider_type `company` only; `403` + `code: individual_provider` otherwise):
+- **GET `/api/v1/provider/requests/{id}/partner-candidates`** `?search=`: `[{ id, name, offers_this_service }]` (approved independent pros with "I also do jobs" on, not already on the job or holding an open offer; matching category first; max 50).
+- **POST `/api/v1/provider/requests/{id}/partner-offers`**: `pro_ids[]` (1–10), `role`, `fee` (≥ 1), `callout_fee` (optional, ≤ fee), `expires_in_hours` (1–72), `message` (optional). `201` with the booking detail. A `helper` offer needs a lead technician first.
+- **POST `/api/v1/provider/partner-offers/{offerId}/withdraw`**: open offers only. Returns the booking detail.
+- Booking detail adds `partner_offers` (offers this company sent) and `can_offer_partners`.
+
+Pro (inbox):
+- **GET `/api/v1/provider/job-offers`**: paginated offers, newest first; `meta.open_count`.
+- **POST `/api/v1/provider/job-offers/{offerId}/accept`**: `422` with `message` when expired, taken by another pro, or the job closed; `code: self_technician_required` when "I also do jobs" is off. On success the job is in `GET /api/v1/technician/jobs`.
+- **POST `/api/v1/provider/job-offers/{offerId}/decline`**.
+
+Push: pros get `data.type = partner_offer`, `screen = job_offers`; companies get a `booking` push when a pro accepts or declines.
+
+---
+
 ### GET `/api/v1/technician/jobs/{assignmentId}`
 - **Scenario**: Field technician retrieves complete specifications for a single assigned job, including customer contact, location address, job site photos, and current assignment status.
+- **On-site contact**: `service_request.contact_name` / `contact_phone` is who the technician meets and calls on the day. When `service_request.is_for_other` is true the customer booked for someone else; `service_request.customer` is still the account that approves quotes and pays.
 - **Headers**: `Authorization: Bearer <TOKEN>`, `Accept: application/json`
 - **Payload**: *None*
 - **Success Response (`200 OK`)**:

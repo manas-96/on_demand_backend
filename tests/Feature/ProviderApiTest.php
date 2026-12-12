@@ -288,6 +288,13 @@ class ProviderApiTest extends TestCase
             'technician_id' => $technician->id,
         ])->assertOk();
 
+        // Not shared yet: no invented position.
+        $this->actingAs($this->provider, 'sanctum')->getJson("/api/v1/provider/requests/{$booking->id}/technician-location")
+            ->assertOk()
+            ->assertJsonPath('data.assigned', true)
+            ->assertJsonPath('data.latitude', null)
+            ->assertJsonPath('data.longitude', null);
+
         $technician->technicianProfile->update(['current_latitude' => 12.5, 'current_longitude' => 77.5]);
 
         $this->actingAs($this->provider, 'sanctum')->getJson("/api/v1/provider/requests/{$booking->id}/technician-location")

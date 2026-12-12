@@ -25,7 +25,7 @@ class NearbyProviders
     /**
      * Pros for one service at an address, shaped for the web booking form.
      *
-     * @return Collection<int, array{id: int, name: string, owner: string, initials: string, distance_km: float, distance: string, rating: ?string, reviews: int, jobs_done: int}>
+     * @return Collection<int, array{id: int, name: string, owner: string, is_independent: bool, initials: string, distance_km: float, distance: string, rating: ?string, reviews: int, jobs_done: int}>
      */
     public function for(ServiceCategory $service, float $latitude, float $longitude, ?User $customer = null): Collection
     {
@@ -39,6 +39,7 @@ class NearbyProviders
                 'id' => $profile->user_id,
                 'name' => $name,
                 'owner' => $profile->user?->name ?? '',
+                'is_independent' => $profile->isIndividual(),
                 'initials' => Str::upper(collect(preg_split('/\s+/', trim($name)))->take(2)->map(fn (string $word): string => mb_substr($word, 0, 1))->implode('')),
                 'distance_km' => round((float) $profile->distance_km, 1),
                 'distance' => self::distanceLabel((float) $profile->distance_km),

@@ -101,6 +101,13 @@
                     <div class="text-sm text-white font-semibold">{{ $serviceRequest->customer->name }}</div>
                 </div>
             @endif
+            @if($serviceRequest->contact_phone)
+                <div class="pt-4 border-t border-slate-800/80">
+                    <div class="text-xs text-slate-500 mb-1">{{ $serviceRequest->is_for_other ? 'On-Site Contact (booked for someone else)' : 'On-Site Contact' }}</div>
+                    <div class="text-sm text-white font-semibold">{{ $serviceRequest->contact_name }}</div>
+                    <a href="tel:{{ preg_replace('/[^0-9+]/', '', $serviceRequest->contact_phone) }}" class="text-sm text-indigo-400 hover:text-indigo-300">{{ $serviceRequest->contact_phone }}</a>
+                </div>
+            @endif
         </div>
     </div>
 
@@ -339,7 +346,7 @@
             @if($assignment && $assignment->technician)
                 <div class="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
                     <div class="text-xs text-slate-400 font-semibold">Currently Assigned Technician</div>
-                    <div class="text-base font-bold text-white">{{ $assignment->technician->name }}</div>
+                    <div class="text-base font-bold text-white">{{ $assignment->technician->name }} <span class="ml-1 px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-400 text-[10px] font-bold uppercase">Primary</span></div>
                     <div class="text-xs text-slate-400">Email: {{ $assignment->technician->email }}</div>
                     <div class="text-xs text-amber-400 font-semibold uppercase">Status: {{ is_object($assignment->status) ? $assignment->status->value : $assignment->status }}</div>
                 </div>
@@ -391,12 +398,123 @@
                         </select>
                     </div>
                     <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700 transition">
-                        {{ $assignment ? 'Re-assign Technician' : 'Assign Technician' }}
+                        {{ $assignment ? 'Change Primary Technician' : 'Assign Technician' }}
                     </button>
                 </form>
             @endif
+
+            @if($assignment && ! $isCompleted && $statusVal !== 'cancelled')
+                @php
+                    $crewIds = $crew->pluck('technician_id')->push($assignment->technician_id)->all();
+                    $crewCandidates = $technicians->reject(fn ($tech) => in_array($tech->user_id, $crewIds, true));
+                @endphp
+                <div class="pt-4 border-t border-slate-800 space-y-3">
+                    <div>
+                        <div class="text-xs font-bold text-slate-400 uppercase tracking-wider">Crew helpers</div>
+                        <p class="text-[11px] text-slate-500">Helpers see the job and can check in and post progress. Only the primary inspects, quotes and completes it.</p>
+                    </div>
+                    @forelse($crew as $helper)
+                        <div class="flex items-center justify-between p-3 rounded-xl bg-slate-950/60 border border-slate-800">
+                            <div>
+                                <div class="text-sm font-semibold text-white">{{ $helper->technician?->name }}</div>
+                                <div class="text-[11px] text-slate-400 uppercase">{{ str_replace('_', ' ', $helper->status->value) }}</div>
+                            </div>
+                            <form action="{{ route('provider.requests.crew.destroy', [$jobRequest->id, $helper->technician_id]) }}" method="POST" onsubmit="return confirm('Remove this helper from the crew?')">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="text-xs font-semibold text-rose-400 hover:text-rose-300">Remove</button>
+                            </form>
+                        </div>
+                    @empty
+                        <p class="text-xs text-slate-500">No helpers yet.</p>
+                    @endforelse
+                    @if($crewCandidates->isNotEmpty())
+                        <form action="{{ route('provider.requests.crew.store', $jobRequest->id) }}" method="POST" class="flex gap-2">
+                            @csrf
+                            <select name="technician_id" required class="flex-1 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400">
+                                <option value="">-- Add a helper --</option>
+                                @foreach($crewCandidates as $tech)
+                                    <option value="{{ $tech->user_id }}">{{ $tech->user_id === $tech->provider_id ? 'Me ('.($tech->user->name ?? 'You').')' : ($tech->user->name ?? 'Technician') }}</option>
+                                @endforeach
+                            </select>
+                            <button type="submit" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">Add</button>
+                        </form>
+                    @endif
+                </div>
+            @endif
         </div>
     </div>
+
+    @if(($partnerOffers ?? collect())->isNotEmpty() || ($canOfferPartners ?? false))
+    <!-- Partner pros: offer this job to independent pros -->
+    <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 backdrop-blur-xl space-y-4">
+        <div>
+            <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Hire an independent pro</h3>
+            <p class="text-[11px] text-slate-500 mt-1">Offer this job to independent pros for a fixed fee. The first to accept is assigned automatically. The fee comes out of this job's earnings when the customer pays; if you take the pro off after they arrive, they get the call-out fee.</p>
+        </div>
+
+        @if($partnerOffers->isNotEmpty())
+            <div class="space-y-2">
+                @foreach($partnerOffers as $offer)
+                    <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-xs">
+                        <div>
+                            <span class="font-semibold text-white">{{ $offer->pro?->name }}</span>
+                            <span class="text-slate-400">· {{ $offer->roleLabel() }} · ${{ number_format((float) $offer->fee, 2) }}@if((float) $offer->callout_fee > 0) (call-out ${{ number_format((float) $offer->callout_fee, 2) }})@endif</span>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <span class="font-bold uppercase {{ $offer->displayStatus() === 'accepted' ? 'text-emerald-400' : ($offer->isOpen() ? 'text-amber-400' : 'text-slate-500') }}">{{ $offer->displayStatusLabel() }}</span>
+                            @if($offer->isOpen())
+                                <form method="POST" action="{{ route('provider.partner-offers.withdraw', $offer->id) }}">
+                                    @csrf
+                                    <button type="submit" class="text-rose-400 hover:text-rose-300 font-semibold">Withdraw</button>
+                                </form>
+                            @endif
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        @endif
+
+        @if($canOfferPartners ?? false)
+            @if($partnerCandidates->isEmpty())
+                <p class="text-xs text-slate-500">No independent pros are available for this job right now.</p>
+            @else
+                <form method="POST" action="{{ route('provider.requests.partner-offers.store', $jobRequest->id) }}" class="space-y-3">
+                    @csrf
+                    <div class="max-h-48 overflow-y-auto space-y-1 p-2 rounded-xl bg-slate-950/60 border border-slate-800">
+                        @foreach($partnerCandidates as $pro)
+                            <label class="flex items-center gap-2 text-sm text-slate-200">
+                                <input type="checkbox" name="pro_ids[]" value="{{ $pro->id }}" @checked(in_array($pro->id, old('pro_ids', []))) class="rounded border-slate-700 bg-slate-900">
+                                <span>{{ $pro->name }}</span>
+                                @if($pro->offers_this_service > 0)
+                                    <span class="text-[10px] text-emerald-400 font-semibold">offers this service</span>
+                                @endif
+                            </label>
+                        @endforeach
+                    </div>
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <select name="role" class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
+                            <option value="primary" @selected(old('role') === 'primary')>Lead technician</option>
+                            <option value="helper" @selected(old('role') === 'helper') @disabled(! $assignment)>Helper</option>
+                        </select>
+                        <input type="number" name="fee" step="0.01" min="1" value="{{ old('fee') }}" required placeholder="Fee ($)" class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
+                        <input type="number" name="callout_fee" step="0.01" min="0" value="{{ old('callout_fee') }}" placeholder="Call-out fee ($)" class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
+                        <select name="expires_in_hours" class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
+                            @foreach([2 => '2 hours', 6 => '6 hours', 12 => '12 hours', 24 => '24 hours', 48 => '48 hours'] as $hours => $label)
+                                <option value="{{ $hours }}" @selected((int) old('expires_in_hours', 12) === $hours)>Expires in {{ $label }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <input type="text" name="message" maxlength="500" value="{{ old('message') }}" placeholder="Note for the pro (optional)" class="w-full bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
+                    @if($errors->hasAny(['pro_ids', 'role', 'fee', 'callout_fee', 'expires_in_hours', 'message']))
+                        <div class="text-xs text-rose-400">{{ $errors->first() }}</div>
+                    @endif
+                    <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">Send offer</button>
+                </form>
+            @endif
+        @endif
+    </div>
+    @endif
 
     <!-- Technician Live Location Map Section (Visible when Technician is Assigned and Job is Active) -->
     @if($assignment && $assignment->technician && ! $isCompleted)
@@ -459,7 +577,7 @@
         @endphp
 
         <!-- Google Maps JS API -->
-        <script src="https://maps.googleapis.com/maps/api/js?key={{ config('services.google.map_key', env('GOOGLE_MAPS_API_KEY', 'AIzaSyCbb_HYYcDgCFtwhzn98boM5Fw_0W84Ze4')) }}&callback=initTechLiveMap&libraries=geometry" async defer></script>
+        <script src="https://maps.googleapis.com/maps/api/js?key={{ config('services.google.map_key') }}&callback=initTechLiveMap&libraries=geometry" async defer></script>
 
         <script>
             let techMap, techMarker, destMarker, polyline;
@@ -549,8 +667,10 @@
                 const dbTechLat = {{ $initialTechLat !== null ? $initialTechLat : 'null' }};
                 const dbTechLng = {{ $initialTechLng !== null ? $initialTechLng : 'null' }};
 
-                const defaultTechLat = pendingTechLocation ? pendingTechLocation.lat : (dbTechLat !== null ? dbTechLat : destLat - 0.012);
-                const defaultTechLng = pendingTechLocation ? pendingTechLocation.lng : (dbTechLng !== null ? dbTechLng : destLng - 0.009);
+                // Only a real reported position is drawn; until one arrives the technician marker stays hidden.
+                const hasTechLocation = !!pendingTechLocation || (dbTechLat !== null && dbTechLng !== null);
+                const defaultTechLat = pendingTechLocation ? pendingTechLocation.lat : (dbTechLat !== null ? dbTechLat : destLat);
+                const defaultTechLng = pendingTechLocation ? pendingTechLocation.lng : (dbTechLng !== null ? dbTechLng : destLng);
                 const lastUpdatedStr = pendingTechLocation ? pendingTechLocation.timeStr : 'Connecting...';
 
                 const darkMapStyle = [
@@ -601,7 +721,7 @@
 
                 techMarker = new google.maps.Marker({
                     position: techLatLng,
-                    map: techMap,
+                    map: hasTechLocation ? techMap : null,
                     title: `👨‍🔧 ${techName} - Live Technician Location`,
                     icon: {
                         url: techIconSvg,
@@ -670,7 +790,18 @@
                 updateLocationDetails(defaultTechLat, defaultTechLng, destLat, destLng, lastUpdatedStr);
 
                 // Fetch Google Directions road navigation route
-                fetchDirectionsRoute(techLatLng, destLatLng);
+                if (hasTechLocation) {
+                    fetchDirectionsRoute(techLatLng, destLatLng);
+                } else {
+                    showTechLocationUnavailable();
+                }
+            }
+
+            function showTechLocationUnavailable() {
+                const etaEl = document.getElementById('tech-distance-eta');
+                if (etaEl) etaEl.textContent = 'Location not shared yet';
+                const pingEl = document.getElementById('tech-last-ping');
+                if (pingEl) pingEl.textContent = 'Waiting for the technician to go on duty…';
             }
 
             function updateLocationDetails(techLat, techLng, destLat, destLng, lastUpdatedStr) {
@@ -704,7 +835,10 @@
                 const techLatLng = { lat: techLat, lng: techLng };
                 const destLatLng = { lat: destLat, lng: destLng };
 
-                if (techMarker) techMarker.setPosition(techLatLng);
+                if (techMarker) {
+                    techMarker.setPosition(techLatLng);
+                    techMarker.setMap(techMap);
+                }
                 if (destMarker) destMarker.setPosition(destLatLng);
 
                 const pingEl = document.getElementById('tech-last-ping');
@@ -765,18 +899,9 @@
                         return false;
                     }
 
+                    // Only the assigned technician's own document: never fall back to anyone else's position.
                     db.collection('technician_location').doc(techUserId).onSnapshot((doc) => {
-                        if (!handleLocationDoc(doc)) {
-                            db.collection('technician_location').doc('1').onSnapshot((fDoc) => {
-                                if (!handleLocationDoc(fDoc)) {
-                                    db.collection('technician_location').limit(1).get().then((snap) => {
-                                        if (!snap.empty) {
-                                            handleLocationDoc(snap.docs[0]);
-                                        }
-                                    }).catch(() => {});
-                                }
-                            });
-                        }
+                        handleLocationDoc(doc);
                     }, (error) => {
                         console.warn('⚠️ Firebase Firestore location stream notice:', error);
                     });

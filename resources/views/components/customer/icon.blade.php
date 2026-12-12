@@ -5,6 +5,7 @@
         'logo' => '<path d="M4 11 12 4l8 7"/><path d="M7 9.5V19h10V9.5"/>',
         'search' => '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
         'pin' => '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+        'map' => '<path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5 9 4z"/><path d="M9 4v13M15 6.5v13"/>',
         'arrow-right' => '<path d="M5 12h14M13 6l6 6-6 6"/>',
         'arrow-left' => '<path d="M19 12H5M11 18l-6-6 6-6"/>',
         'chevron-right' => '<path d="m9 6 6 6-6 6"/>',

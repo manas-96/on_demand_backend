@@ -30,6 +30,7 @@ class UserResource extends JsonResource
             'created_at' => $this->created_at?->toIso8601String(),
             'provider' => $this->when($this->isProvider(), fn () => [
                 'company_name' => $this->providerProfile?->company_name,
+                'provider_type' => $this->providerProfile?->provider_type?->value ?? 'company',
                 'email_verified' => $this->hasVerifiedEmail(),
                 'is_approved' => (bool) $this->providerProfile?->is_approved,
                 'can_use_panel' => $this->hasVerifiedEmail() && (bool) $this->providerProfile?->is_approved,

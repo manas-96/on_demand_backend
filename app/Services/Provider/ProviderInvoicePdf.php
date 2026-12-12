@@ -29,7 +29,7 @@ class ProviderInvoicePdf
 
         $customer = $serviceRequest->customer;
         $invoiceProvider = $serviceRequest->targetProvider ?? $provider;
-        $technician = $serviceRequest->jobAssignments->first()?->technician;
+        $technician = $serviceRequest->jobAssignments->firstWhere('is_primary', true)?->technician;
         $quote = $serviceRequest->quotes()->latest()->first();
         $invoice = $serviceRequest->invoices()->latest()->first();
 

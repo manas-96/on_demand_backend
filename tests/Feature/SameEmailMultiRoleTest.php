@@ -12,9 +12,11 @@ use App\Models\User;
 use App\Services\Auth\EmailOtpService;
 use App\Services\Matching\ProviderMatchingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /**
@@ -36,6 +38,7 @@ class SameEmailMultiRoleTest extends TestCase
 
     public function test_same_email_can_register_as_customer_and_as_provider(): void
     {
+        Storage::fake('local');
         $category = ServiceCategory::create(['name' => 'Plumbing', 'slug' => 'plumbing', 'is_active' => true]);
 
         $this->postJson('/api/v1/auth/register', $this->customerSignup())->assertCreated();
@@ -52,6 +55,9 @@ class SameEmailMultiRoleTest extends TestCase
             'password' => 'password123',
             'password_confirmation' => 'password123',
             'categories' => [$category->id],
+            'documents_government_id' => UploadedFile::fake()->create('id.pdf', 200, 'application/pdf'),
+            'documents_liability_insurance' => UploadedFile::fake()->create('coi.pdf', 200, 'application/pdf'),
+            'documents_business_registration' => UploadedFile::fake()->create('ein.pdf', 200, 'application/pdf'),
         ])->assertRedirect(route('provider.onboarding.verify-email'));
 
         $this->assertSame(2, User::where('email', self::EMAIL)->count());
@@ -159,16 +165,21 @@ class SameEmailMultiRoleTest extends TestCase
         $this->accounts();
 
         $this->post('/partners/login', ['email' => self::EMAIL, 'password' => 'customer-pass'])
-            ->assertSessionHasErrors(['email' => 'This sign-in is for providers and admins. Customers log in on the customer login page.']);
+            ->assertSessionHasErrors(['email' => 'This sign-in is for service providers. Customers log in on the customer login page.']);
         $this->assertGuest();
     }
 
-    public function test_web_login_prefers_admin_when_an_email_is_admin_and_provider(): void
+    public function test_each_panel_login_opens_only_its_own_account_when_an_email_is_admin_and_provider(): void
     {
         $admin = User::factory()->create(['email' => self::EMAIL, 'role' => UserRole::Admin, 'password' => Hash::make('same-pass')]);
-        User::factory()->create(['email' => self::EMAIL, 'role' => UserRole::Provider, 'password' => Hash::make('same-pass')]);
+        $provider = User::factory()->create(['email' => self::EMAIL, 'role' => UserRole::Provider, 'password' => Hash::make('same-pass')]);
 
-        $this->post('/partners/login', ['email' => self::EMAIL, 'password' => 'same-pass'])->assertRedirect('/admin');
+        $this->post('/partners/login', ['email' => self::EMAIL, 'password' => 'same-pass'])->assertRedirect('/provider');
+        $this->assertAuthenticatedAs($provider);
+
+        $this->post('/logout');
+
+        $this->post('/admin/login', ['email' => self::EMAIL, 'password' => 'same-pass'])->assertRedirect('/admin');
         $this->assertAuthenticatedAs($admin);
     }
 

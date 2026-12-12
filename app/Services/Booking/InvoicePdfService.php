@@ -28,7 +28,7 @@ class InvoicePdfService
 
         $customer = $serviceRequest->customer;
         $provider = $serviceRequest->targetProvider;
-        $technician = $serviceRequest->jobAssignments->first()?->technician;
+        $technician = $serviceRequest->jobAssignments->firstWhere('is_primary', true)?->technician;
         $quote = $serviceRequest->quotes()->latest()->first();
         $invoice = $serviceRequest->invoices()->latest()->first();
 

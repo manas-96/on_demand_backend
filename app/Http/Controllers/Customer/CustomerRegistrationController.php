@@ -6,6 +6,7 @@ use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\CustomerLoginFlow;
+use App\Services\CustomerSignupLimit;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -25,7 +26,7 @@ class CustomerRegistrationController extends Controller
     /**
      * Create the customer account and email a code to verify it (as the app does).
      */
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, CustomerSignupLimit $signupLimit): RedirectResponse
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -40,6 +41,10 @@ class CustomerRegistrationController extends Controller
             'terms.accepted' => 'Please accept the terms to create an account.',
         ]);
 
+        if ($refusal = $signupLimit->refusal($request)) {
+            return back()->withErrors(['email' => $refusal])->withInput($request->except('password', 'password_confirmation'));
+        }
+
         $customer = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
@@ -49,6 +54,8 @@ class CustomerRegistrationController extends Controller
             'is_active' => true,
             'email_verified_at' => null,
         ]);
+
+        $signupLimit->recordSignup($request);
 
         $this->loginFlow->startVerification($request, $customer, 'register', false);
 

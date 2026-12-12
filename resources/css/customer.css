@@ -1,7 +1,7 @@
 /*
- * Customer web portal. Design tokens follow customer_app/design_rule.md.
- * The CTA orange is darkened from #E67E22 to #C85000 so white button text
- * meets 4.5:1 contrast; #E67E22 remains the accent for stars and highlights.
+ * Customer web portal. Design tokens started from customer_app/design_rule.md;
+ * the 2026-12 web redesign moved the CTA from orange to blue (#2563EB, 5.2:1
+ * with white text). #E67E22 remains the accent for stars and highlights.
  */
 @import 'tailwindcss' source(none);
 
@@ -17,7 +17,8 @@
     --color-brand-tint: #eef2ff;
     --color-brand-wash: #f5f7ff;
     --color-brand-deep: #1e3a8a;
-    --color-cta: #c85000;
+    --color-cta: #2563eb;
+    --color-cta-dark: #1d4ed8;
     --color-accent: #e67e22;
 
     --color-ink: #0f172a;
@@ -33,6 +34,7 @@
     --color-peach: #fde7d6;
     --color-peach-ink: #8a3a00;
     --color-sky: #dce4fb;
+    --color-mist: #f4f7fe;
 }
 
 @layer base {

@@ -6,7 +6,9 @@ use App\Exceptions\ProviderActionException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Provider\UpdateProviderPasswordRequest;
 use App\Http\Requests\Provider\UpdateProviderProfileRequest;
+use App\Http\Requests\Provider\UpgradeToCompanyRequest;
 use App\Services\Provider\ProviderAccount;
+use App\Services\Provider\ProviderRegistration;
 use App\Services\Provider\ProviderTechnicians;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -39,6 +41,22 @@ class ProviderAccountController extends Controller
 
         return redirect()->route('provider.profile.show', ['tab' => 'password'])
             ->with('success', 'Password updated successfully.');
+    }
+
+    /**
+     * An independent pro starts hiring: switch the account to a company so they can add technicians.
+     */
+    public function upgradeToCompany(UpgradeToCompanyRequest $request, ProviderRegistration $registration): RedirectResponse
+    {
+        $registration->upgradeToCompany(
+            $request->user()->providerProfile,
+            $request->validated('company_name'),
+            $request->validated('business_registration'),
+            $request->documents(),
+        );
+
+        return redirect()->route('provider.technicians.index')
+            ->with('success', 'Your account is now a company. You can add technicians to your team.');
     }
 
     /**

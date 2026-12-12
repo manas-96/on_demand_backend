@@ -56,6 +56,28 @@ class CustomerAddressWebTest extends TestCase
             ->assertSee('Add a new address');
     }
 
+    public function test_map_picker_opens_on_the_default_saved_address(): void
+    {
+        CustomerAddress::create([
+            'user_id' => $this->customer->id, 'label' => 'Home', 'address_line' => '24 Maple Ave', 'latitude' => 39.78, 'longitude' => -89.65, 'is_default' => true,
+        ]);
+
+        $this->actingAs($this->customer)->get('/account/addresses')
+            ->assertOk()
+            ->assertSee('Choose address from map')
+            ->assertSee('\u0022lat\u0022:39.78', false)
+            ->assertSee('\u0022lng\u0022:-89.65', false);
+    }
+
+    public function test_map_picker_falls_back_to_the_configured_area_without_saved_addresses(): void
+    {
+        config(['services.google.map_default_center' => ['lat' => 12.5, 'lng' => 77.25, 'zoom' => 5]]);
+
+        $this->actingAs($this->customer)->get('/account/addresses')
+            ->assertOk()
+            ->assertSee('\u0022center\u0022:{\u0022lat\u0022:12.5,\u0022lng\u0022:77.25,\u0022zoom\u0022:5}', false);
+    }
+
     public function test_empty_address_book_says_so(): void
     {
         $this->actingAs($this->customer)->get('/account/addresses')->assertSee('No saved addresses yet');

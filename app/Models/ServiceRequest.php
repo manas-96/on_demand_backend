@@ -30,6 +30,9 @@ class ServiceRequest extends Model
         'address_line',
         'latitude',
         'longitude',
+        'is_for_other',
+        'contact_name',
+        'contact_phone',
         'preferred_date',
         'preferred_start_time',
         'preferred_end_time',
@@ -45,6 +48,7 @@ class ServiceRequest extends Model
         return [
             'latitude' => 'decimal:7',
             'longitude' => 'decimal:7',
+            'is_for_other' => 'boolean',
             'preferred_date' => 'date:Y-m-d',
             'request_type' => RequestType::class,
             'status' => ServiceRequestStatus::class,
@@ -108,9 +112,22 @@ class ServiceRequest extends Model
         return $this->hasMany(ProviderJobRequest::class);
     }
 
+    /**
+     * The primary technician's assignment (the one who leads the job).
+     */
     public function jobAssignment(): HasOne
     {
-        return $this->hasOne(JobAssignment::class);
+        return $this->hasOne(JobAssignment::class)->where('is_primary', true);
+    }
+
+    /**
+     * Helpers on the job's crew (not removed).
+     */
+    public function crewAssignments(): HasMany
+    {
+        return $this->hasMany(JobAssignment::class)
+            ->where('is_primary', false)
+            ->where('status', '!=', JobAssignmentStatus::Declined->value);
     }
 
     public function jobAssignments(): HasMany
@@ -272,6 +289,7 @@ class ServiceRequest extends Model
     public function rescheduleRecipients(): array
     {
         $assignment = $this->jobAssignments()
+            ->primary()
             ->where('status', '!=', JobAssignmentStatus::Declined->value)
             ->latest()
             ->first();
@@ -306,7 +324,7 @@ class ServiceRequest extends Model
             return (int) $this->target_provider_id;
         }
 
-        $assignment = $this->jobAssignments()->latest()->first();
+        $assignment = $this->jobAssignments()->primary()->latest()->first();
         if ($assignment && $assignment->provider_id) {
             return (int) $assignment->provider_id;
         }

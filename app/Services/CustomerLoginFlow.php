@@ -20,11 +20,7 @@ class CustomerLoginFlow
 {
     public const PENDING_KEY = 'customer_auth.pending';
 
-    public const CHOICE_KEY = 'customer_auth.choice';
-
     public const RESET_KEY = 'customer_auth.reset';
-
-    public const CHOICE_TTL_MINUTES = 5;
 
     public function __construct(private EmailOtpService $emailOtps) {}
 
@@ -71,41 +67,6 @@ class CustomerLoginFlow
         $request->session()->regenerate();
 
         return $pending['purpose'] ?? 'login';
-    }
-
-    /**
-     * Remember the accounts a person may continue as when one email and password open several.
-     *
-     * @param  list<int>  $userIds
-     */
-    public function offerAccountChoice(Request $request, array $userIds, bool $remember): void
-    {
-        $request->session()->put(self::CHOICE_KEY, [
-            'user_ids' => $userIds,
-            'remember' => $remember,
-            'expires_at' => now()->addMinutes(self::CHOICE_TTL_MINUTES)->getTimestamp(),
-        ]);
-    }
-
-    /**
-     * The open account choice, or null when there is none or it has timed out.
-     *
-     * @return array{user_ids: list<int>, remember: bool, expires_at: int}|null
-     */
-    public function accountChoice(Request $request): ?array
-    {
-        $choice = $request->session()->get(self::CHOICE_KEY);
-
-        if (! $choice || $choice['expires_at'] < now()->getTimestamp()) {
-            return null;
-        }
-
-        return $choice;
-    }
-
-    public function forgetAccountChoice(Request $request): void
-    {
-        $request->session()->forget(self::CHOICE_KEY);
     }
 
     /**

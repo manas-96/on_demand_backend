@@ -152,6 +152,20 @@
                         </span>
                     </a>
 
+                    <!-- Payouts -->
+                    <a href="{{ route('admin.payouts.index') }}"
+                        class="group flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold transition-all duration-150 {{ request()->routeIs('admin.payouts.*') ? 'bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-bold shadow-lg shadow-amber-500/20' : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60' }}">
+                        <div class="flex items-center space-x-3">
+                            <svg class="w-5 h-5 {{ request()->routeIs('admin.payouts.*') ? 'text-slate-950' : 'text-slate-400 group-hover:text-amber-400' }} transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+                            <span>Payouts</span>
+                        </div>
+                        @if (($sidebarCounts['payouts_requested'] ?? 0) > 0)
+                            <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                                {{ $sidebarCounts['payouts_requested'] }}
+                            </span>
+                        @endif
+                    </a>
+
                     <!-- Technicians -->
                     <a href="{{ route('admin.technicians.index') }}" 
                         class="group flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold transition-all duration-150 {{ request()->routeIs('admin.technicians.*') ? 'bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-bold shadow-lg shadow-amber-500/20' : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60' }}">

@@ -26,7 +26,7 @@ class CustomerHomeFeed
     public function __construct(private CustomerCatalog $catalog) {}
 
     /**
-     * @return array{search: string, location: ?string, slides: list<array<string, mixed>>, categories: list<array<string, mixed>>, popular: list<array{label: string, href: string}>, videos: list<array<string, mixed>>, results: array{categories: list<array<string, mixed>>, services: list<array<string, mixed>>}|null}
+     * @return array{search: string, location: ?string, slides: list<array<string, mixed>>, categories: list<array<string, mixed>>, popular: list<array{label: string, href: string, category: string, icon: string, deposit: string}>, videos: list<array<string, mixed>>, results: array{categories: list<array<string, mixed>>, services: list<array<string, mixed>>}|null}
      */
     public function build(?User $customer, ?string $search = null): array
     {
@@ -105,11 +105,12 @@ class CustomerHomeFeed
      * Most-booked services, topped up with the first services of each category when there is little history.
      *
      * @param  Collection<int, ServiceCategory>  $categories
-     * @return list<array{label: string, href: string}>
+     * @return list<array{label: string, href: string, category: string, icon: string, deposit: string}>
      */
     private function popularServices(Collection $categories): array
     {
         $services = $categories->flatMap->subcategories->keyBy('id');
+        $parents = $categories->keyBy('id');
 
         $mostBooked = ServiceRequest::whereIn('sub_category_id', $services->keys())
             ->selectRaw('sub_category_id, count(*) as bookings')
@@ -123,10 +124,19 @@ class CustomerHomeFeed
         return $mostBooked->merge($firstOfEachCategory)
             ->unique()
             ->take(self::POPULAR_SERVICES_SHOWN)
-            ->map(fn (int $id): array => [
-                'label' => $services[$id]->name,
-                'href' => route('customer.booking.create', $services[$id]->slug),
-            ])
+            ->map(function (int $id) use ($services, $parents): array {
+                $service = $services[$id];
+                $parent = $parents[$service->parent_id];
+                $service->setRelation('parent', $parent);
+
+                return [
+                    'label' => $service->name,
+                    'href' => route('customer.booking.create', $service->slug),
+                    'category' => $parent->name,
+                    'icon' => ServiceCategoryIcon::for($service->name.' '.$parent->name),
+                    'deposit' => CustomerCatalog::money($service->effective_minimum_booking_charge),
+                ];
+            })
             ->values()
             ->all();
     }
