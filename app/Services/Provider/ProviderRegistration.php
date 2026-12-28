@@ -19,8 +19,9 @@ use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 /**
- * Provider self-registration, shared by the web form and the technician app. The account starts with an
- * unverified email and an unapproved profile; an admin reviews the uploaded documents before approving.
+ * Provider registration, shared by the web form, the technician app and the admin panel. A self-registered
+ * account starts with an unverified email and an unapproved profile; an admin reviews the uploaded documents
+ * before approving. One added by an admin is verified and approved straight away.
  */
 class ProviderRegistration
 {
@@ -29,14 +30,15 @@ class ProviderRegistration
     /**
      * @param  array<string, mixed>  $attributes  validated RegisterProviderRequest fields
      * @param  array<string, UploadedFile>  $documents  keyed by ProviderDocumentType value
+     * @param  float|null  $commission  set by an admin; defaults to the platform fee
      */
-    public function register(array $attributes, array $documents): User
+    public function register(array $attributes, array $documents, ?float $commission = null): User
     {
         $type = ProviderType::from($attributes['provider_type']);
         $storedPaths = [];
 
         try {
-            return DB::transaction(function () use ($attributes, $documents, $type, &$storedPaths): User {
+            return DB::transaction(function () use ($attributes, $documents, $commission, $type, &$storedPaths): User {
                 $user = User::create([
                     'name' => $attributes['name'],
                     'email' => $attributes['email'],
@@ -56,8 +58,8 @@ class ProviderRegistration
                     'latitude' => $attributes['latitude'],
                     'longitude' => $attributes['longitude'],
                     'service_radius_km' => $attributes['service_radius_km'],
-                    // Same commission for companies and independent pros.
-                    'commission' => SystemSetting::getSettings()->platform_fee,
+                    // Same default commission for companies and independent pros.
+                    'commission' => $commission ?? SystemSetting::getSettings()->platform_fee,
                     'is_approved' => false,
                     'is_accepting_jobs' => true,
                 ]);
@@ -77,6 +79,23 @@ class ProviderRegistration
 
             throw $exception;
         }
+    }
+
+    /**
+     * A provider added by an admin: the email is trusted (no code) and the profile is approved.
+     *
+     * @param  array<string, mixed>  $attributes  validated StoreProviderRequest fields
+     * @param  array<string, UploadedFile>  $documents  keyed by ProviderDocumentType value
+     */
+    public function registerApproved(array $attributes, array $documents, ?float $commission = null): ProviderProfile
+    {
+        return DB::transaction(function () use ($attributes, $documents, $commission): ProviderProfile {
+            $user = $this->register($attributes, $documents, $commission);
+            $user->markEmailAsVerified();
+            $this->approve($user->providerProfile);
+
+            return $user->providerProfile;
+        });
     }
 
     /**

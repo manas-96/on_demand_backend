@@ -235,7 +235,7 @@ Route::middleware(['auth', EnsureUserIsProvider::class, EnsureProviderIsOnboarde
     Route::post('/requests/{id}/accept', [ProviderRequestController::class, 'acceptRequest'])->name('requests.accept');
     Route::post('/requests/{id}/bid', [ProviderRequestController::class, 'submitBid'])->name('requests.bid');
     Route::post('/requests/{id}/assign-technician', [ProviderRequestController::class, 'assignTechnician'])->name('requests.assign-technician');
-    Route::post('/requests/{id}/crew', [ProviderRequestController::class, 'addHelper'])->name('requests.crew.store');
+    Route::put('/requests/{id}/crew', [ProviderRequestController::class, 'setCrew'])->name('requests.crew.update');
     Route::delete('/requests/{id}/crew/{technician}', [ProviderRequestController::class, 'removeHelper'])->whereNumber('technician')->name('requests.crew.destroy');
     Route::post('/requests/{id}/partner-offers', [PartnerOfferController::class, 'store'])->middleware('throttle:20,1')->name('requests.partner-offers.store');
     Route::post('/partner-offers/{offer}/withdraw', [PartnerOfferController::class, 'withdraw'])->whereNumber('offer')->name('partner-offers.withdraw');

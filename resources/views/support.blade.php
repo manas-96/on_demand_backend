@@ -65,7 +65,7 @@
         @endif
 
         @if ($errors->any())
-            <div class="p-5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1 max-w-4xl mx-auto">
+            <div data-error-summary class="p-5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1 max-w-4xl mx-auto">
                 <strong class="block font-bold">Please correct the following errors:</strong>
                 @foreach ($errors->all() as $error)
                     <div>• {{ $error }}</div>
@@ -214,5 +214,6 @@
         </div>
     </footer>
 
+    <x-clear-errors-on-input />
 </body>
 </html>

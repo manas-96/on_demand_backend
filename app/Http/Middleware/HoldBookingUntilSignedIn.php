@@ -7,9 +7,9 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Guests may fill in the booking form; sending it needs a customer account. When a guest submits, their
- * answers are kept in the session, they log in (customer account only) and return to the form with
- * the answers filled back in. They then submit again themselves, since submitting leads to payment.
+ * Booking needs a signed-in customer: anyone else who opens the form is sent to log in and brought back to
+ * it. If the session ended while the form was open, the submitted answers are kept in the session and filled
+ * back in after login. They then submit again themselves, since submitting leads to payment.
  */
 class HoldBookingUntilSignedIn
 {
@@ -20,20 +20,25 @@ class HoldBookingUntilSignedIn
         $isCustomer = (bool) $request->user()?->isCustomer();
         $service = (string) $request->route('service');
 
-        if ($request->isMethod('POST') && ! $isCustomer) {
+        if (! $isCustomer) {
+            $request->session()->put('url.intended', route('customer.booking.create', $service));
+            $login = to_route('customer.login', ['intent' => 'booking']);
+
+            if (! $request->isMethod('POST')) {
+                return $login;
+            }
+
             $request->session()->put(self::SESSION_KEY, [
                 'service' => $service,
                 'input' => $request->except(['_token', 'photos']),
             ]);
-            $request->session()->put('url.intended', route('customer.booking.create', $service));
 
-            return to_route('customer.login', ['intent' => 'booking'])
-                ->with('status', 'Log in or create an account to send your request. We saved your details.');
+            return $login->with('status', 'Log in or create an account to send your request. We saved your details.');
         }
 
         $pending = $request->session()->get(self::SESSION_KEY);
 
-        if ($request->isMethod('GET') && $isCustomer && ($pending['service'] ?? null) === $service) {
+        if ($request->isMethod('GET') && ($pending['service'] ?? null) === $service) {
             $request->session()->forget(self::SESSION_KEY);
             $request->session()->now('_old_input', $pending['input']);
             $request->session()->now('status', 'Your details are filled back in. Check them and continue to payment.');

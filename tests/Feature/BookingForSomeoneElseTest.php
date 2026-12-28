@@ -113,7 +113,7 @@ class BookingForSomeoneElseTest extends TestCase
             'priority' => 'normal',
             'address_id' => $address->id,
             'preferred_date' => '2026-12-03',
-            'time_window' => 'afternoon',
+            'preferred_start_time' => '14:30',
             'request_type' => 'broadcast',
             'timezone' => 'America/Chicago',
             'is_for_other' => '1',
@@ -143,7 +143,7 @@ class BookingForSomeoneElseTest extends TestCase
             'priority' => 'normal',
             'address_id' => $address->id,
             'preferred_date' => '2026-12-03',
-            'time_window' => 'afternoon',
+            'preferred_start_time' => '14:30',
             'request_type' => 'broadcast',
             'is_for_other' => '1',
         ])->assertSessionHasErrors(['contact_name', 'contact_phone']);

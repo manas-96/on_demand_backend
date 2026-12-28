@@ -19,7 +19,7 @@ class JobPartnerOfferFactory extends Factory
     {
         return [
             'slot' => (string) Str::uuid(),
-            'role' => JobPartnerOffer::ROLE_PRIMARY,
+            'role' => JobPartnerOffer::ROLE_HELPER,
             'fee' => 120,
             'callout_fee' => 40,
             'status' => PartnerOfferStatus::Sent,

@@ -24,7 +24,7 @@
             <p class="text-sm text-slate-400 mt-1 mb-6">For Grab A Hand platform administrators only.</p>
 
             @if ($errors->any())
-                <div class="mb-5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm">
+                <div data-error-summary class="mb-5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm">
                     @foreach ($errors->all() as $error)
                         <div>{{ $error }}</div>
                     @endforeach
@@ -55,5 +55,6 @@
 
         <p class="mt-6 text-center text-xs text-slate-500">&copy; {{ date('Y') }} Grab A Hand</p>
     </div>
+    <x-clear-errors-on-input />
 </body>
 </html>

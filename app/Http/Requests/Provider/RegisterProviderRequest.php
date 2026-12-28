@@ -75,13 +75,13 @@ class RegisterProviderRequest extends FormRequest
             'email' => [
                 'required', 'string', 'email', 'max:255',
                 Rule::unique('users', 'email')->where('role', UserRole::Provider->value),
-                $this->notACompanyTechnician('email', $isIndividual),
+                self::notACompanyTechnician('email', $isIndividual),
             ],
             // The pro is called by customers on the day, so an individual must give a phone number.
             'phone' => [
                 Rule::requiredIf($isIndividual), 'nullable', 'string', 'max:50',
                 Rule::unique('users', 'phone')->where('role', UserRole::Provider->value),
-                $this->notACompanyTechnician('phone', $isIndividual),
+                self::notACompanyTechnician('phone', $isIndividual),
             ],
             'password' => ['required', 'string', Password::defaults(), 'confirmed'],
             'categories' => ['required', 'array', 'min:1'],
@@ -127,9 +127,9 @@ class RegisterProviderRequest extends FormRequest
     }
 
     /**
-     * A technician on a company's team may not also register as an independent pro.
+     * A technician on a company's team may not also register as an independent pro (also checked when an admin edits one).
      */
-    private function notACompanyTechnician(string $field, bool $isIndividual): Closure
+    public static function notACompanyTechnician(string $field, bool $isIndividual): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($field, $isIndividual): void {
             if (! $isIndividual || blank($value)) {

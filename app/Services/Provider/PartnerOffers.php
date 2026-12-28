@@ -25,10 +25,11 @@ use Illuminate\Support\Str;
 
 /**
  * Partner jobs: a company offers one of its jobs to independent pros for a fixed fee. The first pro to accept
- * is assigned automatically (as lead technician or helper). The company stays the customer's provider.
+ * joins the crew automatically as a helper: the primary technician is always one of the company's own.
+ * The company stays the customer's provider.
  *
  * Money: when the customer's payment becomes the company's earning, the platform moves the fee (and, for a
- * lead pro, the customer's tip) from the company's balance to the pro's. No second commission is taken.
+ * pro who led the job under the earlier rules, the customer's tip) from the company's balance to the pro's. No second commission is taken.
  * A pro taken off the job after arriving gets the call-out fee instead.
  */
 class PartnerOffers
@@ -75,7 +76,7 @@ class PartnerOffers
      * Offer the job to one or more pros. They share one slot: the first to accept fills it.
      *
      * @param  list<int>  $proIds
-     * @param  array{role: string, fee: float|string, callout_fee?: float|string|null, expires_in_hours: int|string, message?: ?string}  $terms
+     * @param  array{role?: ?string, fee: float|string, callout_fee?: float|string|null, expires_in_hours: int|string, message?: ?string}  $terms
      * @return Collection<int, JobPartnerOffer>
      *
      * @throws ProviderActionException
@@ -88,8 +89,13 @@ class PartnerOffers
 
         $this->assertJobOpen($company, $serviceRequest);
 
-        if ($terms['role'] === JobPartnerOffer::ROLE_HELPER && ! $this->requests->assignmentFor($company, $serviceRequest)) {
-            throw new ProviderActionException('Assign a lead technician before offering a helper spot.');
+        // Older app versions can still ask for a lead.
+        if (($terms['role'] ?? JobPartnerOffer::ROLE_HELPER) !== JobPartnerOffer::ROLE_HELPER) {
+            throw new ProviderActionException('Independent pros can only be hired as helpers. Assign one of your own technicians as primary.');
+        }
+
+        if (! $this->requests->assignmentFor($company, $serviceRequest)) {
+            throw new ProviderActionException('Assign one of your own technicians as primary before hiring a helper.');
         }
 
         $proIds = array_values(array_unique(array_map('intval', $proIds)));
@@ -108,7 +114,7 @@ class PartnerOffers
             'service_request_id' => $serviceRequest->id,
             'company_id' => $company->id,
             'pro_id' => $pro->id,
-            'role' => $terms['role'],
+            'role' => JobPartnerOffer::ROLE_HELPER,
             'fee' => $terms['fee'],
             'callout_fee' => $terms['callout_fee'] ?? 0,
             'message' => $terms['message'] ?? null,
@@ -198,17 +204,18 @@ class PartnerOffers
                 throw new ProviderActionException('This job is no longer available.');
             }
 
+            // Sent before pros were limited to helping.
             if ($offer->role === JobPartnerOffer::ROLE_PRIMARY) {
-                $this->dispatch->placePrimary($company, $serviceRequest, $pro, $offer);
-            } else {
-                $primary = $this->requests->assignmentFor($company, $serviceRequest);
-
-                if (! $primary) {
-                    throw new ProviderActionException('This job has no lead technician right now. Ask the company to resend the offer.');
-                }
-
-                $this->dispatch->placeHelper($company, $serviceRequest, $pro, $primary, $offer);
+                throw new ProviderActionException('Independent pros can no longer lead a company\'s job. Ask the company to send you a helper offer.');
             }
+
+            $primary = $this->requests->assignmentFor($company, $serviceRequest);
+
+            if (! $primary) {
+                throw new ProviderActionException('This job has no primary technician right now. Ask the company to resend the offer.');
+            }
+
+            $this->dispatch->placeHelper($company, $serviceRequest, $pro, $primary, $offer);
 
             $offer->update(['status' => PartnerOfferStatus::Accepted, 'responded_at' => now()]);
 

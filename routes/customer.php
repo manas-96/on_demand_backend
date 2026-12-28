@@ -38,11 +38,12 @@ use Illuminate\Support\Facades\Route;
 Route::name('customer.')->group(function () {
     // Browse (guests allowed)
     Route::get('/', CustomerHomeController::class)->name('home');
+    Route::get('/search/suggestions', [CustomerServiceController::class, 'suggestions'])->middleware('throttle:120,1')->name('search.suggestions');
     Route::get('/services', [CustomerServiceController::class, 'index'])->name('services.index');
     Route::get('/services/{category}', [CustomerServiceController::class, 'show'])->name('services.show');
 
-    // Book a service: guests can fill in the form; sending it asks them to log in first
-    Route::middleware(HoldBookingUntilSignedIn::class)->group(function () {
+    // Book a service: guests log in first, then come back to the form
+    Route::middleware([HoldBookingUntilSignedIn::class, EnsureUserIsCustomer::class])->group(function () {
         Route::get('/book/{service}', [CustomerBookingController::class, 'create'])->name('booking.create');
         Route::post('/book/{service}', [CustomerBookingController::class, 'store'])->middleware('throttle:10,1')->name('booking.store');
     });

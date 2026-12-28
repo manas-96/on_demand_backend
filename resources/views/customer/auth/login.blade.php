@@ -13,7 +13,7 @@
             <input type="hidden" name="intent" value="booking">
         @endif
         <div class="flex flex-col gap-2">
-            <h1 class="text-[32px] font-extrabold tracking-[-0.03em]">{{ $forBooking ? 'Log in to send your request' : 'Welcome back' }}</h1>
+            <h1 class="text-[32px] font-extrabold tracking-[-0.03em]">{{ $forBooking ? 'Log in to book a service' : 'Welcome back' }}</h1>
             <p class="text-[15px] text-body">{{ $forBooking ? 'Use your customer account. You’ll come back to your booking right after.' : 'Log in to book services and manage your jobs.' }}</p>
         </div>
         @if (session('status'))

@@ -12,6 +12,8 @@ use App\Models\ServiceRequest;
 use App\Models\TechnicianProfile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class AdminPanelTest extends TestCase
@@ -129,12 +131,15 @@ class AdminPanelTest extends TestCase
     public function test_admin_can_create_new_provider(): void
     {
         $category = ServiceCategory::create(['name' => 'Roofing Services', 'slug' => 'roofing-services', 'is_active' => true]);
+        Storage::fake('local');
         $service = Service::create(['service_category_id' => $category->id, 'name' => 'Roof Repair', 'slug' => 'roof-repair', 'base_price' => 500.00]);
 
         $response = $this->actingAs($this->admin)->post('/admin/providers', [
             'company_name' => 'Metro Plumbing Solutions',
             'business_registration' => 'REG-998877',
             'address' => '500 Tech Boulevard, Suite 200',
+            'latitude' => 40.7128,
+            'longitude' => -74.0060,
             'service_radius_km' => 30.5,
             'commission' => 15.50,
             'name' => 'Michael Scott',
@@ -143,6 +148,9 @@ class AdminPanelTest extends TestCase
             'password' => 'secret123',
             'password_confirmation' => 'secret123',
             'categories' => [$category->id],
+            'documents_government_id' => UploadedFile::fake()->create('id.pdf', 200, 'application/pdf'),
+            'documents_liability_insurance' => UploadedFile::fake()->create('coi.pdf', 200, 'application/pdf'),
+            'documents_business_registration' => UploadedFile::fake()->create('ein.pdf', 200, 'application/pdf'),
         ]);
 
         $response->assertRedirect('/admin/providers');

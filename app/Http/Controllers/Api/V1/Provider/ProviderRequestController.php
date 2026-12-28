@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Provider;
 use App\Exceptions\ProviderActionException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Provider\AssignTechnicianRequest;
+use App\Http\Requests\Provider\SetCrewRequest;
 use App\Http\Resources\Provider\ProviderBookingDetailResource;
 use App\Http\Resources\Provider\ProviderBookingResource;
 use App\Models\ProviderJobRequest;
@@ -104,6 +105,21 @@ class ProviderRequestController extends Controller
             'message' => 'Technician assigned successfully.',
             'data' => $assignment,
         ]);
+    }
+
+    /**
+     * Set the whole crew (one primary, the rest helpers); returns the booking detail.
+     */
+    public function setCrew(SetCrewRequest $request, string $id, ProviderJobDispatch $dispatch): JsonResponse
+    {
+        $dispatch->setCrew(
+            $request->user(),
+            $this->requests->findInvolved($request->user(), $id),
+            $request->primaryId(),
+            $request->helperIds(),
+        );
+
+        return $this->detailResponse($request, $id, 'Crew saved.');
     }
 
     /**

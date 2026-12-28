@@ -6,21 +6,15 @@ use App\Models\ServiceRequest;
 use Illuminate\Support\Carbon;
 
 /**
- * The choices on the web booking form (time windows, dates, urgency) and how a booking's schedule
+ * The choices on the web booking form (how far ahead, urgency) and how a booking's schedule
  * reads back to the customer. Times are the customer's wall-clock times; they are never converted.
  */
 class BookingOptions
 {
-    public const BOOKABLE_DAYS = 14;
-
     /**
-     * @var array<string, array{label: string, start: string, end: string}>
+     * How far ahead a customer can book, the same as the app's date picker.
      */
-    public const TIME_WINDOWS = [
-        'morning' => ['label' => 'Morning', 'start' => '08:00', 'end' => '12:00'],
-        'afternoon' => ['label' => 'Afternoon', 'start' => '12:00', 'end' => '16:00'],
-        'evening' => ['label' => 'Evening', 'start' => '16:00', 'end' => '20:00'],
-    ];
+    public const BOOKABLE_DAYS_AHEAD = 60;
 
     /**
      * Stored as service_requests.priority; the app always sends "normal".
@@ -34,62 +28,19 @@ class BookingOptions
     ];
 
     /**
-     * Bookable dates from today, in the customer's zone.
-     *
-     * @return list<array{value: string, dow: string, day: string, month: string, label: string}>
+     * The last bookable date, in the customer's zone.
      */
-    public static function days(string $timezone): array
+    public static function lastBookableDay(string $timezone): string
     {
-        $today = Carbon::parse(BusinessTime::today($timezone));
-
-        return collect(range(0, self::BOOKABLE_DAYS - 1))->map(function (int $offset) use ($today): array {
-            $date = $today->copy()->addDays($offset);
-
-            return [
-                'value' => $date->toDateString(),
-                'dow' => $offset === 0 ? 'Today' : $date->format('D'),
-                'day' => $date->format('j'),
-                'month' => $date->format('M'),
-                'label' => ($offset === 0 ? 'Today, ' : $date->format('D, ')).$date->format('M j'),
-            ];
-        })->all();
+        return BusinessTime::now($timezone)->addDays(self::BOOKABLE_DAYS_AHEAD)->toDateString();
     }
 
     /**
-     * @return list<array{value: string, label: string, range: string}>
+     * Whether a wall-clock date and start time is already behind the customer's current minute.
      */
-    public static function windows(): array
+    public static function hasPassed(string $date, string $time, string $timezone): bool
     {
-        return collect(self::TIME_WINDOWS)->map(fn (array $window, string $value): array => [
-            'value' => $value,
-            'label' => $window['label'],
-            'range' => self::range($window['start'], $window['end']),
-        ])->values()->all();
-    }
-
-    /**
-     * A window has passed once its end time is reached in the customer's zone.
-     */
-    public static function hasPassed(string $date, string $window, string $timezone): bool
-    {
-        $end = Carbon::parse($date.' '.self::TIME_WINDOWS[$window]['end'], $timezone);
-
-        return BusinessTime::now($timezone)->greaterThanOrEqualTo($end);
-    }
-
-    /**
-     * Windows that have already ended today, so the form can disable them.
-     *
-     * @return list<string>
-     */
-    public static function passedWindowsToday(string $timezone): array
-    {
-        $today = BusinessTime::today($timezone);
-
-        return collect(array_keys(self::TIME_WINDOWS))
-            ->filter(fn (string $window): bool => self::hasPassed($today, $window, $timezone))
-            ->values()
-            ->all();
+        return Carbon::parse($date.' '.$time, $timezone)->lt(BusinessTime::now($timezone)->startOfMinute());
     }
 
     /**

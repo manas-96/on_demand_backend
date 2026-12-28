@@ -24,7 +24,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * Companies offer jobs to independent pros for a fixed fee; the first to accept is assigned; the platform pays them.
+ * Companies offer jobs to independent pros for a fixed fee; the first to accept joins as a helper; the platform pays them.
  */
 class PartnerOffersTest extends TestCase
 {
@@ -37,6 +37,8 @@ class PartnerOffersTest extends TestCase
     private User $ana;
 
     private User $raj;
+
+    private User $lead;
 
     private ServiceRequest $booking;
 
@@ -70,6 +72,41 @@ class PartnerOffersTest extends TestCase
             'status' => ProviderJobRequestStatus::Selected,
             'sent_at' => now(),
         ]);
+
+        // The company's own technician leads the job; pros can only help.
+        $this->lead = User::factory()->create(['role' => UserRole::Technician, 'name' => 'Company Lead']);
+        TechnicianProfile::create(['user_id' => $this->lead->id, 'provider_id' => $this->company->id, 'provider_profile_id' => $this->company->providerProfile->id, 'is_active' => true, 'is_approved' => true]);
+        JobAssignment::create([
+            'service_request_id' => $this->booking->id,
+            'provider_id' => $this->company->id,
+            'technician_id' => $this->lead->id,
+            'is_primary' => true,
+            'assigned_at' => now(),
+            'status' => JobAssignmentStatus::Assigned,
+        ]);
+    }
+
+    /**
+     * A pro who leads the job on an offer accepted before pros were limited to helping.
+     */
+    private function makeLeadFromOldOffer(User $pro): JobPartnerOffer
+    {
+        $offer = JobPartnerOffer::factory()->create([
+            'service_request_id' => $this->booking->id,
+            'company_id' => $this->company->id,
+            'pro_id' => $pro->id,
+            'role' => JobPartnerOffer::ROLE_PRIMARY,
+            'fee' => 120,
+            'status' => PartnerOfferStatus::Accepted,
+        ]);
+        JobAssignment::primary()->sole()->update(['technician_id' => $pro->id, 'partner_offer_id' => $offer->id]);
+
+        return $offer;
+    }
+
+    private function assignmentOf(User $pro): JobAssignment
+    {
+        return JobAssignment::where('technician_id', $pro->id)->sole();
     }
 
     /**
@@ -96,11 +133,10 @@ class PartnerOffersTest extends TestCase
     /**
      * @param  list<User>  $pros
      */
-    private function offer(array $pros, string $role = 'primary', array $terms = []): void
+    private function offer(array $pros): void
     {
-        $this->actingAs($this->company, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/partner-offers", $terms + [
+        $this->actingAs($this->company, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/partner-offers", [
             'pro_ids' => array_map(fn (User $pro) => $pro->id, $pros),
-            'role' => $role,
             'fee' => 120,
             'callout_fee' => 40,
             'expires_in_hours' => 12,
@@ -143,8 +179,6 @@ class PartnerOffersTest extends TestCase
 
     public function test_company_finds_pros_and_offers_the_job(): void
     {
-        $companyTech = User::factory()->create(['role' => UserRole::Technician]);
-        TechnicianProfile::create(['user_id' => $companyTech->id, 'provider_id' => $this->company->id, 'provider_profile_id' => $this->company->providerProfile->id, 'is_active' => true, 'is_approved' => true]);
         $this->makePro('Lazy Pro', doesJobs: false);
 
         $this->actingAs($this->company, 'sanctum')->getJson("/api/v1/provider/requests/{$this->booking->id}/partner-candidates")
@@ -173,7 +207,7 @@ class PartnerOffersTest extends TestCase
             ->assertJsonCount(0, 'data');
     }
 
-    public function test_the_first_pro_to_accept_gets_the_job(): void
+    public function test_the_first_pro_to_accept_joins_as_a_helper(): void
     {
         $this->offer([$this->ana, $this->raj]);
 
@@ -186,17 +220,42 @@ class PartnerOffersTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonPath('message', 'Another pro already accepted this job.');
 
-        $assignment = JobAssignment::sole();
-        $this->assertTrue($assignment->is_primary);
-        $this->assertSame($this->ana->id, $assignment->technician_id);
+        $assignment = $this->assignmentOf($this->ana);
+        $this->assertFalse($assignment->is_primary);
+        $this->assertSame($this->lead->id, $this->booking->fresh()->jobAssignment->technician_id);
         $this->assertSame($this->company->id, $assignment->provider_id);
         $this->assertSame(PartnerOfferStatus::Superseded, $this->offerFor($this->raj)->status);
-        $this->assertSame(ServiceRequestStatus::Assigned, $this->booking->fresh()->status);
 
         // The pro works it through the technician job API, like their own jobs.
         $this->actingAs($this->ana, 'sanctum')->getJson("/api/v1/technician/jobs/{$assignment->id}")
             ->assertOk()
-            ->assertJsonPath('data.is_primary', true);
+            ->assertJsonPath('data.is_primary', false);
+        $this->actingAs($this->ana, 'sanctum')->postJson("/api/v1/technician/jobs/{$assignment->id}/complete")
+            ->assertForbidden()
+            ->assertJsonPath('code', 'crew_helper');
+    }
+
+    public function test_a_pro_can_never_be_the_primary_technician(): void
+    {
+        // An older app asks for a lead.
+        $this->actingAs($this->company, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/partner-offers", [
+            'pro_ids' => [$this->ana->id], 'role' => 'primary', 'fee' => 50, 'expires_in_hours' => 2,
+        ])->assertUnprocessable()->assertJsonPath('message', 'Independent pros can only be hired as helpers. Assign one of your own technicians as primary.');
+        $this->assertSame(0, JobPartnerOffer::count());
+
+        // A lead offer sent before the rule changed.
+        $old = JobPartnerOffer::factory()->create([
+            'service_request_id' => $this->booking->id, 'company_id' => $this->company->id, 'pro_id' => $this->ana->id, 'role' => JobPartnerOffer::ROLE_PRIMARY,
+        ]);
+        $this->actingAs($this->ana, 'sanctum')->postJson("/api/v1/provider/job-offers/{$old->id}/accept")->assertUnprocessable();
+
+        // A hired helper cannot be promoted, in either way of assigning.
+        $this->offer([$this->raj]);
+        $this->actingAs($this->raj, 'sanctum')->postJson("/api/v1/provider/job-offers/{$this->offerFor($this->raj)->id}/accept")->assertOk();
+        $this->actingAs($this->company, 'sanctum')->putJson("/api/v1/provider/requests/{$this->booking->id}/crew", ['primary_id' => $this->raj->id])->assertUnprocessable();
+        $this->actingAs($this->company, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/assign-technician", ['technician_id' => $this->raj->id])->assertUnprocessable();
+
+        $this->assertSame($this->lead->id, JobAssignment::primary()->sole()->technician_id);
     }
 
     public function test_offers_are_refused_when_they_should_be(): void
@@ -210,17 +269,12 @@ class PartnerOffersTest extends TestCase
             'sent_at' => now(),
         ]);
         $this->actingAs($this->ana, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/partner-offers", [
-            'pro_ids' => [$this->raj->id], 'role' => 'primary', 'fee' => 50, 'expires_in_hours' => 2,
+            'pro_ids' => [$this->raj->id], 'fee' => 50, 'expires_in_hours' => 2,
         ])->assertForbidden();
-
-        // A helper spot needs a lead first.
-        $this->actingAs($this->company, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/partner-offers", [
-            'pro_ids' => [$this->ana->id], 'role' => 'helper', 'fee' => 50, 'expires_in_hours' => 2,
-        ])->assertUnprocessable()->assertJsonPath('message', 'Assign a lead technician before offering a helper spot.');
 
         // The call-out fee cannot exceed the fee.
         $this->actingAs($this->company, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/partner-offers", [
-            'pro_ids' => [$this->ana->id], 'role' => 'primary', 'fee' => 50, 'callout_fee' => 60, 'expires_in_hours' => 2,
+            'pro_ids' => [$this->ana->id], 'fee' => 50, 'callout_fee' => 60, 'expires_in_hours' => 2,
         ])->assertUnprocessable()->assertJsonValidationErrors('callout_fee');
 
         // Expired offers cannot be accepted.
@@ -231,6 +285,12 @@ class PartnerOffersTest extends TestCase
 
         // Another pro's offer is not yours.
         $this->actingAs($this->raj, 'sanctum')->postJson("/api/v1/provider/job-offers/{$this->offerFor($this->ana)->id}/decline")->assertNotFound();
+
+        // The company needs its own primary technician first.
+        JobAssignment::query()->delete();
+        $this->actingAs($this->company, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/partner-offers", [
+            'pro_ids' => [$this->ana->id], 'fee' => 50, 'expires_in_hours' => 2,
+        ])->assertUnprocessable()->assertJsonPath('message', 'Assign one of your own technicians as primary before hiring a helper.');
     }
 
     public function test_a_pro_who_does_not_do_jobs_cannot_accept(): void
@@ -252,10 +312,10 @@ class PartnerOffersTest extends TestCase
 
         $this->assertSame(PartnerOfferStatus::Withdrawn, $this->offerFor($this->ana)->status);
         $this->assertSame(PartnerOfferStatus::Declined, $this->offerFor($this->raj)->status);
-        $this->assertSame(0, JobAssignment::count());
+        $this->assertSame($this->lead->id, JobAssignment::sole()->technician_id);
     }
 
-    public function test_when_the_customer_pays_the_pro_gets_the_fee_and_tip_from_the_company(): void
+    public function test_when_the_customer_pays_the_pro_gets_the_fee_from_the_company(): void
     {
         $this->offer([$this->ana]);
         $this->actingAs($this->ana, 'sanctum')->postJson("/api/v1/provider/job-offers/{$this->offerFor($this->ana)->id}/accept")->assertOk();
@@ -264,22 +324,27 @@ class PartnerOffersTest extends TestCase
         ProviderEarning::sole()->touch(); // saving again does not pay twice
 
         $this->assertSame('120.00', $this->ledger($this->ana, LedgerEntryType::PartnerFee));
-        $this->assertSame('15.00', $this->ledger($this->ana, LedgerEntryType::PartnerTip));
         $this->assertSame('-120.00', $this->ledger($this->company, LedgerEntryType::PartnerFee));
-        $this->assertSame('-15.00', $this->ledger($this->company, LedgerEntryType::PartnerTip));
-        $this->assertSame(4, LedgerEntry::whereNotNull('partner_offer_id')->count());
+        $this->assertSame(2, LedgerEntry::whereNotNull('partner_offer_id')->count(), 'the tip stays with the company');
 
-        $this->assertSame(135.0, app(ProviderPayouts::class)->balance($this->ana)['pending']);
-        $this->assertSame(285.0 - 135.0, app(ProviderPayouts::class)->balance($this->company)['pending']);
+        $this->assertSame(120.0, app(ProviderPayouts::class)->balance($this->ana)['pending']);
+        $this->assertSame(285.0 - 120.0, app(ProviderPayouts::class)->balance($this->company)['pending']);
+    }
+
+    public function test_a_pro_still_leading_from_an_old_offer_gets_the_fee_and_tip(): void
+    {
+        $this->makeLeadFromOldOffer($this->ana);
+
+        $this->pay(tip: 15);
+
+        $this->assertSame('120.00', $this->ledger($this->ana, LedgerEntryType::PartnerFee));
+        $this->assertSame('15.00', $this->ledger($this->ana, LedgerEntryType::PartnerTip));
+        $this->assertSame('-15.00', $this->ledger($this->company, LedgerEntryType::PartnerTip));
     }
 
     public function test_a_helper_removed_after_arriving_gets_the_call_out_fee(): void
     {
-        $lead = User::factory()->create(['role' => UserRole::Technician]);
-        TechnicianProfile::create(['user_id' => $lead->id, 'provider_id' => $this->company->id, 'provider_profile_id' => $this->company->providerProfile->id, 'is_active' => true, 'is_approved' => true]);
-        $this->actingAs($this->company, 'sanctum')->postJson("/api/v1/provider/requests/{$this->booking->id}/assign-technician", ['technician_id' => $lead->id])->assertOk();
-
-        $this->offer([$this->ana, $this->raj], 'helper');
+        $this->offer([$this->ana, $this->raj]);
         $this->actingAs($this->ana, 'sanctum')->postJson("/api/v1/provider/job-offers/{$this->offerFor($this->ana)->id}/accept")->assertOk();
 
         $helper = JobAssignment::where('technician_id', $this->ana->id)->sole();
@@ -297,16 +362,14 @@ class PartnerOffersTest extends TestCase
         $this->assertNull($this->ledger($this->ana, LedgerEntryType::PartnerFee));
     }
 
-    public function test_replacing_a_lead_pro_before_they_arrive_costs_nothing(): void
+    public function test_replacing_a_pro_who_leads_from_an_old_offer_before_they_arrive_costs_nothing(): void
     {
-        $this->offer([$this->ana]);
-        $this->actingAs($this->ana, 'sanctum')->postJson("/api/v1/provider/job-offers/{$this->offerFor($this->ana)->id}/accept")->assertOk();
+        $offer = $this->makeLeadFromOldOffer($this->ana);
 
-        $this->offer([$this->raj]);
-        $this->actingAs($this->raj, 'sanctum')->postJson("/api/v1/provider/job-offers/{$this->offerFor($this->raj)->id}/accept")->assertOk();
+        $this->actingAs($this->company, 'sanctum')->putJson("/api/v1/provider/requests/{$this->booking->id}/crew", ['primary_id' => $this->lead->id])->assertOk();
 
-        $this->assertSame(PartnerOfferStatus::Released, $this->offerFor($this->ana)->status);
-        $this->assertSame($this->raj->id, $this->booking->fresh()->jobAssignment->technician_id);
+        $this->assertSame(PartnerOfferStatus::Released, $offer->fresh()->status);
+        $this->assertSame($this->lead->id, JobAssignment::sole()->technician_id);
         $this->assertSame(0, LedgerEntry::count());
     }
 
@@ -314,9 +377,9 @@ class PartnerOffersTest extends TestCase
     {
         $this->offer([$this->ana]);
         $this->actingAs($this->ana, 'sanctum')->postJson("/api/v1/provider/job-offers/{$this->offerFor($this->ana)->id}/accept")->assertOk();
-        $assignment = JobAssignment::sole();
+        $assignment = $this->assignmentOf($this->ana);
         $this->actingAs($this->ana, 'sanctum')->postJson("/api/v1/technician/jobs/{$assignment->id}/arrive")->assertOk();
-        $this->offer([$this->raj], 'helper');
+        $this->offer([$this->raj]);
 
         $this->actingAs($this->customer, 'sanctum')->postJson("/api/v1/customer/requests/{$this->booking->id}/cancel", ['reason' => 'Changed my mind'])->assertOk();
 
@@ -334,7 +397,7 @@ class PartnerOffersTest extends TestCase
             ->assertSee('Ana Pro');
 
         $this->actingAs($this->company)->post(route('provider.requests.partner-offers.store', $this->invitation->id), [
-            'pro_ids' => [$this->ana->id], 'role' => 'primary', 'fee' => 99, 'callout_fee' => 20, 'expires_in_hours' => 6,
+            'pro_ids' => [$this->ana->id], 'fee' => 99, 'callout_fee' => 20, 'expires_in_hours' => 6,
         ])->assertSessionHas('success', 'Offer sent.');
 
         $this->actingAs($this->ana)->get(route('provider.job-offers.index'))
@@ -346,6 +409,6 @@ class PartnerOffersTest extends TestCase
         $this->actingAs($this->ana)->post(route('provider.job-offers.accept', $this->offerFor($this->ana)->id))
             ->assertSessionHas('success');
 
-        $this->assertSame($this->ana->id, JobAssignment::sole()->technician_id);
+        $this->assertFalse($this->assignmentOf($this->ana)->is_primary);
     }
 }

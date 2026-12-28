@@ -70,6 +70,113 @@ class ProviderTypesTest extends TestCase
         return $user->fresh();
     }
 
+    // Added by an admin
+
+    public function test_admin_adds_an_individual_who_is_verified_approved_and_their_own_technician(): void
+    {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.providers.store'), $this->individualInput(['company_name' => 'Ignored Inc', 'commission' => 8.5]))
+            ->assertRedirect(route('admin.providers.index'));
+
+        $profile = ProviderProfile::sole();
+        $this->assertSame(ProviderType::Individual, $profile->provider_type);
+        $this->assertSame('Sam Rivera', $profile->company_name);
+        $this->assertTrue($profile->is_approved);
+        $this->assertEquals(8.5, (float) $profile->commission);
+        $this->assertTrue($profile->user->hasVerifiedEmail());
+        $this->assertTrue(TechnicianProfile::where('user_id', $profile->user_id)->where('provider_id', $profile->user_id)->exists());
+        $this->assertEqualsCanonicalizing(
+            [ProviderDocumentType::GovernmentId, ProviderDocumentType::Photo],
+            $profile->documents->pluck('type')->all()
+        );
+        $this->assertAuthenticatedAs($admin);
+    }
+
+    public function test_admin_must_give_what_each_provider_type_needs(): void
+    {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.providers.store'), $this->individualInput(['phone' => null, 'documents_photo' => null, 'latitude' => null, 'categories' => []]))
+            ->assertSessionHasErrors(['phone', 'documents_photo', 'latitude', 'categories'])
+            ->assertSessionDoesntHaveErrors(['company_name', 'documents_liability_insurance']);
+
+        $this->actingAs($admin)
+            ->post(route('admin.providers.store'), $this->individualInput(['provider_type' => 'company']))
+            ->assertSessionHasErrors(['company_name', 'documents_liability_insurance', 'documents_business_registration'])
+            ->assertSessionDoesntHaveErrors(['documents_photo']);
+
+        $this->assertDatabaseCount('provider_profiles', 0);
+    }
+
+    public function test_admin_cannot_add_a_company_technician_as_an_individual(): void
+    {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $company = $this->approvedProvider(ProviderType::Company);
+        $technician = User::factory()->create(['role' => UserRole::Technician, 'email' => 'sam@example.com']);
+        TechnicianProfile::create(['user_id' => $technician->id, 'provider_id' => $company->id, 'provider_profile_id' => $company->providerProfile->id]);
+
+        $this->actingAs($admin)
+            ->post(route('admin.providers.store'), $this->individualInput())
+            ->assertSessionHasErrors('email');
+    }
+
+    public function test_admin_editing_an_individual_keeps_the_listing_name_in_step_and_needs_a_phone(): void
+    {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $provider = $this->approvedProvider(ProviderType::Individual, 'Sam Rivera');
+        $url = route('admin.providers.update', $provider->providerProfile->id);
+        $input = [
+            'name' => 'Samuel Rivera',
+            'email' => $provider->email,
+            'phone' => '+1 555 010 2000',
+            'address' => '9 Elm St, Springfield',
+            'service_radius_km' => 15,
+        ];
+
+        $this->actingAs($admin)->get(route('admin.providers.edit', $provider->providerProfile->id))
+            ->assertOk()
+            ->assertSee('Independent pro')
+            ->assertDontSee('name="company_name"', false);
+
+        $this->actingAs($admin)->put($url, ['phone' => null] + $input)->assertSessionHasErrors('phone');
+
+        $this->actingAs($admin)->put($url, ['company_name' => 'Ignored Inc'] + $input)->assertRedirect(route('admin.providers.index'));
+        $this->assertSame('Samuel Rivera', $provider->providerProfile->fresh()->company_name);
+        $this->assertSame('Samuel Rivera', $provider->fresh()->name);
+    }
+
+    public function test_admin_editing_a_company_still_needs_a_company_name(): void
+    {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $provider = $this->approvedProvider(ProviderType::Company);
+
+        $this->actingAs($admin)->get(route('admin.providers.edit', $provider->providerProfile->id))
+            ->assertOk()
+            ->assertSee('name="company_name"', false);
+
+        $this->actingAs($admin)
+            ->put(route('admin.providers.update', $provider->providerProfile->id), ['name' => 'Pat', 'email' => $provider->email, 'address' => '1 Main St', 'service_radius_km' => 15])
+            ->assertSessionHasErrors('company_name');
+    }
+
+    public function test_admin_cannot_give_an_individual_a_company_technicians_email(): void
+    {
+        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $company = $this->approvedProvider(ProviderType::Company);
+        $individual = $this->approvedProvider(ProviderType::Individual, 'Sam Rivera');
+        $technician = User::factory()->create(['role' => UserRole::Technician, 'email' => 'tech@example.com']);
+        TechnicianProfile::create(['user_id' => $technician->id, 'provider_id' => $company->id, 'provider_profile_id' => $company->providerProfile->id]);
+
+        $this->actingAs($admin)
+            ->put(route('admin.providers.update', $individual->providerProfile->id), [
+                'name' => 'Sam Rivera', 'email' => 'tech@example.com', 'phone' => '+1 555 010 2000', 'address' => '9 Elm St', 'service_radius_km' => 15,
+            ])
+            ->assertSessionHasErrors('email');
+    }
+
     // Registration
 
     public function test_individual_registers_with_photo_id_and_photo_under_their_own_name(): void

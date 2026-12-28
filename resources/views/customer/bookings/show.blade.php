@@ -124,7 +124,7 @@
                         <div class="flex flex-wrap items-center gap-[18px]">
                             <x-customer.avatar :initials="$pro['initials']" :size="56" />
                             <div class="flex min-w-0 flex-[1_1_220px] flex-col gap-1">
-                                <span class="eyebrow">Your pro</span>
+                                <span class="eyebrow">{{ $booking['pro_accepted'] ? 'Your pro' : 'Requested pro' }}</span>
                                 <span class="text-lg font-bold">{{ $pro['name'] }}</span>
                                 <span class="inline-flex flex-wrap items-center gap-1.5 text-sm text-body">
                                     @if ($pro['rating'])
@@ -243,7 +243,7 @@
             </div>
 
             <aside class="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
-                <section class="card flex flex-col gap-4 p-[22px]" x-data="{ editing: {{ $errors->has('reschedule') || $errors->has('preferred_date') || $errors->has('time_window') ? 'true' : 'false' }} }">
+                <section class="card flex flex-col gap-4 p-[22px]" x-data="{ editing: {{ $errors->has('reschedule') || $errors->has('preferred_date') || $errors->has('preferred_start_time') ? 'true' : 'false' }} }">
                     <div class="flex items-center justify-between gap-2">
                         <h2 class="text-base font-bold">Schedule &amp; location</h2>
                         @if ($schedule['can_reschedule'])
@@ -263,23 +263,8 @@
                     @if ($schedule['can_reschedule'])
                         <form method="POST" action="{{ route('customer.bookings.reschedule', $booking['reference']) }}" x-show="editing" x-cloak class="flex flex-col gap-3 border-t border-hairline pt-4">
                             @csrf
-                            <label class="flex flex-col gap-1.5 text-sm font-semibold">New date
-                                <select name="preferred_date" class="field min-h-11">
-                                    @foreach ($days as $day)
-                                        <option value="{{ $day['value'] }}" @selected(old('preferred_date', $schedule['current_date']) === $day['value'])>{{ $day['label'] }}</option>
-                                    @endforeach
-                                </select>
-                            </label>
-                            <label class="flex flex-col gap-1.5 text-sm font-semibold">Arrival window
-                                <select name="time_window" class="field min-h-11">
-                                    @foreach ($windows as $window)
-                                        <option value="{{ $window['value'] }}" @selected(old('time_window', $schedule['current_window']) === $window['value'])>{{ $window['label'] }} · {{ $window['range'] }}</option>
-                                    @endforeach
-                                </select>
-                            </label>
-                            @foreach (['reschedule', 'preferred_date', 'time_window'] as $field)
-                                @error($field)<span class="text-[13px] font-semibold text-red-700">{{ $message }}</span>@enderror
-                            @endforeach
+                            <x-customer.schedule-picker :date="old('preferred_date', $schedule['current_date'])" :time="old('preferred_start_time', $schedule['current_time'])" :timezone="$schedule['timezone']" />
+                            @error('reschedule')<span class="text-[13px] font-semibold text-red-700">{{ $message }}</span>@enderror
                             <button type="submit" class="btn-brand-outline min-h-11 text-sm">Save new time</button>
                         </form>
                     @endif

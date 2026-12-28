@@ -1,6 +1,6 @@
 @props(['search' => '', 'popular' => []])
 {{-- Guest hero: headline, service search card, popular services and a placeholder illustration. --}}
-<section class="overflow-hidden bg-gradient-to-b from-mist to-white">
+<section class="overflow-x-clip bg-gradient-to-b from-mist to-white">
     <div class="wrap flex flex-col gap-12 pb-12 pt-12 lg:pt-16">
         <div class="grid items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div class="flex min-w-0 flex-col gap-6">
@@ -13,13 +13,20 @@
                 <p class="max-w-[520px] text-lg leading-relaxed text-body">From a leaking tap to a full home refresh, find the service you need and take care of it with confidence.</p>
 
                 <form method="GET" action="{{ route('customer.home') }}" role="search"
+                      x-data="serviceSearch({{ Js::from(route('customer.search.suggestions')) }}, {{ Js::from($search) }})" @click.outside="open = false" @focusout="if ($event.relatedTarget && !$el.contains($event.relatedTarget)) open = false"
                       class="flex w-full max-w-[480px] flex-col gap-3 rounded-[20px] border border-line bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,.04),0_18px_40px_rgba(37,99,235,.10)]">
                     <label for="hero-search" class="text-sm font-bold">What do you need help with?</label>
+                    <div class="relative">
                     <span class="flex min-h-[52px] items-center gap-2.5 rounded-xl border border-line-strong px-3.5 text-muted focus-within:outline-2 focus-within:outline-cta">
                         <x-customer.icon name="search" :size="18" />
                         <input id="hero-search" type="search" name="q" value="{{ $search }}" maxlength="100" placeholder="Choose a service, e.g. plumbing"
+                               x-model="query" @input="onInput()" @focus="reopen()" @keydown="onKeydown($event)"
+                               autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="service-suggestions" aria-expanded="false"
+                               x-bind:aria-expanded="open" x-bind:aria-activedescendant="active >= 0 ? 'service-suggestion-' + active : null"
                                class="w-full min-w-0 bg-transparent text-[15px] text-ink outline-none">
                     </span>
+                    <x-customer.search-suggestions />
+                    </div>
                     <button type="submit" class="btn-cta mt-1 min-h-[52px] text-base">Find a professional<x-customer.icon name="arrow-right" :size="18" /></button>
                 </form>
 
