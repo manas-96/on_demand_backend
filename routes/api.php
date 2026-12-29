@@ -134,6 +134,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/requests/{id}', [ProviderRequestController::class, 'show']);
             Route::post('/requests/{id}/accept', [ProviderRequestController::class, 'accept']);
             Route::post('/requests/{id}/assign-technician', [ProviderRequestController::class, 'assignTechnician']);
+            Route::put('/requests/{id}/crew', [ProviderRequestController::class, 'setCrew']);
             Route::post('/requests/{id}/crew', [ProviderRequestController::class, 'addHelper']);
             Route::delete('/requests/{id}/crew/{technician}', [ProviderRequestController::class, 'removeHelper'])->whereNumber('technician');
             Route::get('/requests/{id}/partner-candidates', [PartnerOfferController::class, 'candidates']);

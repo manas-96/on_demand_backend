@@ -258,5 +258,6 @@
             }
         });
     </script>
+    <x-clear-errors-on-input />
 </body>
 </html>

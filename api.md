@@ -1070,7 +1070,11 @@ Callable by technicians and by providers with "I also do jobs" on (see section 4
 ### Crew helpers
 A booking has one primary technician and optional helpers from the same provider. Helpers see the job, accept, check in (`arrive`) and post `progress`; `inspection`, `quote` and `complete` answer helpers with `403` and `code: "crew_helper"`. Completing the job completes the helpers' assignments; cancelling takes the whole crew off.
 
-- **POST `/api/v1/provider/requests/{id}/crew`**: `technician_id` (user id). Needs a primary first; not on a completed or cancelled job. Returns the booking detail (`message: "Helper added to the crew."`).
+- **PUT `/api/v1/provider/requests/{id}/crew`**: sets the whole crew in one call. `primary_id` *(integer, required)* and `helper_ids` *(array of integers, optional)*, all technician **user ids** from `assignable_technicians`. Returns the booking detail (`message: "Crew saved."`).
+  - Technicians who keep their role keep their status. An old primary listed in `helper_ids` becomes a helper and keeps their check-in; if not listed, they come off the job.
+  - Own active technicians left out of `helper_ids` are removed. Partner pros and deactivated helpers stay; remove them with DELETE. The current primary may stay as `primary_id` even if they are one of those.
+  - `422`: closed job, a technician who is inactive / not in the fleet, or assignment still locked (`unlock_date` included). Nothing is saved on an error.
+- **POST `/api/v1/provider/requests/{id}/crew`** (older app versions; prefer PUT): `technician_id` (user id). Needs a primary first; not on a completed or cancelled job. Returns the booking detail (`message: "Helper added to the crew."`).
 - **DELETE `/api/v1/provider/requests/{id}/crew/{technicianUserId}`**: takes a helper off. Returns the booking detail.
 - Provider booking detail (`GET /api/v1/provider/requests/{id}`) adds `crew: [{ assignment_id, technician_id, name, phone, status }]` (helpers only; the primary is `assignment`) and `can_manage_crew`.
 - Technician job list and detail add `is_primary` and `crew: [{ technician_id, name, phone, is_primary, is_me, status }]` (primary first).
@@ -1079,21 +1083,21 @@ A booking has one primary technician and optional helpers from the same provider
 ---
 
 ### Partner offers (company → independent pro)
-A company offers one of its jobs to independent pros for a fixed fee, as lead technician (`primary`) or `helper`. Offers sent together share a slot: the first pro to accept is assigned at once (no fleet check, no date lock) and the others become `superseded`. The company stays the customer's provider.
+A company offers one of its jobs to independent pros for a fixed fee, always as a `helper`: the primary technician must be one of the company's own. Offers sent together share a slot: the first pro to accept joins the crew at once (no fleet check, no date lock) and the others become `superseded`. The company stays the customer's provider.
 
-Money: when the customer pays (the company's earning is recorded), the platform moves the fee from the company's balance to the pro's (`partner_fee` entries, held 7 days like earnings), plus the customer's tip if the pro led the job (`partner_tip`). No second commission. A pro taken off the job after arriving (replaced, removed, or the booking cancelled) gets the call-out fee instead (`callout_fee`).
+Money: when the customer pays (the company's earning is recorded), the platform moves the fee from the company's balance to the pro's (`partner_fee` entries, held 7 days like earnings), tips stay with the company (`partner_tip` entries exist only for pros who led a job on an older `primary` offer). No second commission. A pro taken off the job after arriving (replaced, removed, or the booking cancelled) gets the call-out fee instead (`callout_fee`).
 
 Offer object: `{ id, role, role_label, fee, callout_fee, message, status: sent|accepted|declined|withdrawn|superseded|released|expired, status_label, can_respond, can_withdraw, expires_at, responded_at, created_at, pro?: {id, name}, company?: {id, name}, job: { id, request_number, category, service, description, preferred_date, preferred_start_time, address_line (null for the pro until accepted), status } }`.
 
 Company (provider_type `company` only; `403` + `code: individual_provider` otherwise):
 - **GET `/api/v1/provider/requests/{id}/partner-candidates`** `?search=`: `[{ id, name, offers_this_service }]` (approved independent pros with "I also do jobs" on, not already on the job or holding an open offer; matching category first; max 50).
-- **POST `/api/v1/provider/requests/{id}/partner-offers`**: `pro_ids[]` (1–10), `role`, `fee` (≥ 1), `callout_fee` (optional, ≤ fee), `expires_in_hours` (1–72), `message` (optional). `201` with the booking detail. A `helper` offer needs a lead technician first.
+- **POST `/api/v1/provider/requests/{id}/partner-offers`**: `pro_ids[]` (1–10), `fee` (≥ 1), `callout_fee` (optional, ≤ fee), `expires_in_hours` (1–72), `message` (optional). `201` with the booking detail. `422` when the job has no primary technician yet, or when an older app sends `role: "primary"` (`role` is optional; only `helper` is accepted).
 - **POST `/api/v1/provider/partner-offers/{offerId}/withdraw`**: open offers only. Returns the booking detail.
 - Booking detail adds `partner_offers` (offers this company sent) and `can_offer_partners`.
 
 Pro (inbox):
 - **GET `/api/v1/provider/job-offers`**: paginated offers, newest first; `meta.open_count`.
-- **POST `/api/v1/provider/job-offers/{offerId}/accept`**: `422` with `message` when expired, taken by another pro, or the job closed; `code: self_technician_required` when "I also do jobs" is off. On success the job is in `GET /api/v1/technician/jobs`.
+- **POST `/api/v1/provider/job-offers/{offerId}/accept`**: `422` with `message` when expired, taken by another pro, the job closed, or an older offer to lead the job; `code: self_technician_required` when "I also do jobs" is off. On success the job is in `GET /api/v1/technician/jobs`.
 - **POST `/api/v1/provider/job-offers/{offerId}/decline`**.
 
 Push: pros get `data.type = partner_offer`, `screen = job_offers`; companies get a `booking` push when a pro accepts or declines.

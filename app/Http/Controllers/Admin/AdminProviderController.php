@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\ProviderType;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\StoreProviderRequest;
+use App\Http\Requests\Provider\RegisterProviderRequest;
 use App\Models\Payout;
 use App\Models\ProviderDocument;
 use App\Models\ProviderProfile;
@@ -12,7 +14,6 @@ use App\Models\ProviderService;
 use App\Models\Service;
 use App\Models\ServiceCategory;
 use App\Models\SystemSetting;
-use App\Models\User;
 use App\Services\EmailNotificationService;
 use App\Services\Provider\ProviderPayouts;
 use App\Services\Provider\ProviderRegistration;
@@ -92,69 +93,16 @@ class AdminProviderController extends Controller
         return view('admin.providers.create', compact('categories', 'defaultCommission'));
     }
 
-    public function store(Request $request): RedirectResponse
+    /**
+     * Add a company or an independent pro, with the same rules and documents as the signup page.
+     */
+    public function store(StoreProviderRequest $request, ProviderRegistration $registration): RedirectResponse
     {
-        $validated = $request->validate([
-            'company_name' => ['required', 'string', 'max:255'],
-            'business_registration' => ['nullable', 'string', 'max:100'],
-            'address' => ['required', 'string', 'max:1000'],
-            'latitude' => ['nullable', 'numeric'],
-            'longitude' => ['nullable', 'numeric'],
-            'service_radius_km' => ['required', 'numeric', 'min:1', 'max:500'],
-            'commission' => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->where('role', UserRole::Provider->value)],
-            'phone' => ['nullable', 'string', 'max:50', Rule::unique('users', 'phone')->where('role', UserRole::Provider->value)],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'categories' => ['nullable', 'array'],
-            'categories.*' => ['integer', 'exists:service_categories,id'],
-        ]);
-
-        /** @var ProviderProfile $providerProfile */
-        $providerProfile = null;
-
-        DB::transaction(function () use ($validated, &$providerProfile) {
-            $user = User::create([
-                'name' => $validated['name'],
-                'email' => $validated['email'],
-                'phone' => $validated['phone'] ?? null,
-                'password' => Hash::make($validated['password']),
-                'role' => UserRole::Provider,
-                'is_active' => true,
-            ]);
-
-            // Created by an admin, so the address is trusted and no OTP step is needed.
-            $user->markEmailAsVerified();
-
-            $providerProfile = ProviderProfile::create([
-                'user_id' => $user->id,
-                'company_name' => $validated['company_name'],
-                'business_registration' => $validated['business_registration'] ?? null,
-                'address' => $validated['address'],
-                'latitude' => $validated['latitude'] ?? null,
-                'longitude' => $validated['longitude'] ?? null,
-                'service_radius_km' => $validated['service_radius_km'],
-                'commission' => $validated['commission'] ?? SystemSetting::getSettings()->platform_fee,
-                'is_approved' => true,
-                'is_accepting_jobs' => true,
-            ]);
-
-            if (! empty($validated['categories'])) {
-                $categoryIds = ServiceCategory::whereIn('parent_id', $validated['categories'])->pluck('id')->merge($validated['categories'])->unique();
-                $serviceIds = Service::whereIn('service_category_id', $categoryIds)->pluck('id');
-                foreach ($serviceIds as $serviceId) {
-                    ProviderService::create([
-                        'provider_profile_id' => $providerProfile->id,
-                        'service_id' => $serviceId,
-                        'is_offered' => true,
-                    ]);
-                }
-            }
-        });
+        $profile = $registration->registerApproved($request->validated(), $request->documents(), $request->commission());
 
         return redirect()
             ->route('admin.providers.index')
-            ->with('success', "Service Provider company '{$providerProfile->company_name}' created successfully.");
+            ->with('success', "{$profile->provider_type->label()} '{$profile->company_name}' created successfully.");
     }
 
     public function show(int $id): View
@@ -190,9 +138,10 @@ class AdminProviderController extends Controller
     public function update(Request $request, int $id): RedirectResponse
     {
         $providerProfile = ProviderProfile::with('user')->findOrFail($id);
+        $isIndividual = $providerProfile->isIndividual();
 
         $validated = $request->validate([
-            'company_name' => ['required', 'string', 'max:255'],
+            'company_name' => [Rule::requiredIf(! $isIndividual), 'nullable', 'string', 'max:255'],
             'business_registration' => ['nullable', 'string', 'max:100'],
             'address' => ['required', 'string', 'max:1000'],
             'latitude' => ['nullable', 'numeric'],
@@ -200,14 +149,14 @@ class AdminProviderController extends Controller
             'service_radius_km' => ['required', 'numeric', 'min:1', 'max:500'],
             'commission' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->where('role', UserRole::Provider->value)->ignore($providerProfile->user_id)],
-            'phone' => ['nullable', 'string', 'max:50', Rule::unique('users', 'phone')->where('role', UserRole::Provider->value)->ignore($providerProfile->user_id)],
+            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->where('role', UserRole::Provider->value)->ignore($providerProfile->user_id), RegisterProviderRequest::notACompanyTechnician('email', $isIndividual)],
+            'phone' => [Rule::requiredIf($isIndividual), 'nullable', 'string', 'max:50', Rule::unique('users', 'phone')->where('role', UserRole::Provider->value)->ignore($providerProfile->user_id), RegisterProviderRequest::notACompanyTechnician('phone', $isIndividual)],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
             'categories' => ['nullable', 'array'],
             'categories.*' => ['integer', 'exists:service_categories,id'],
         ]);
 
-        DB::transaction(function () use ($validated, $providerProfile) {
+        DB::transaction(function () use ($validated, $providerProfile, $isIndividual) {
             $userPayload = [
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -221,8 +170,9 @@ class AdminProviderController extends Controller
             $providerProfile->user->update($userPayload);
 
             $providerProfile->update([
-                'company_name' => $validated['company_name'],
-                'business_registration' => $validated['business_registration'] ?? null,
+                // An independent pro is shown to customers under their own name.
+                'company_name' => $isIndividual ? $validated['name'] : $validated['company_name'],
+                'business_registration' => $isIndividual ? $providerProfile->business_registration : ($validated['business_registration'] ?? null),
                 'address' => $validated['address'],
                 'latitude' => $validated['latitude'] ?? $providerProfile->latitude,
                 'longitude' => $validated['longitude'] ?? $providerProfile->longitude,
@@ -246,7 +196,7 @@ class AdminProviderController extends Controller
 
         return redirect()
             ->route('admin.providers.index')
-            ->with('success', "Service Provider company '{$providerProfile->company_name}' updated successfully.");
+            ->with('success', "{$providerProfile->provider_type->label()} '{$providerProfile->company_name}' updated successfully.");
     }
 
     public function toggleApproval(int $id, ProviderRegistration $registration): RedirectResponse

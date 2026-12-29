@@ -7,8 +7,6 @@ use App\Services\Booking\BookingCancellationService;
 use App\Services\Booking\BookingRescheduleService;
 use App\Services\Booking\BookingReviewService;
 use App\Services\Booking\InvoicePdfService;
-use App\Services\BookingOptions;
-use App\Services\BusinessTime;
 use App\Services\CustomerBookings;
 use App\Services\Quote\QuoteService;
 use Illuminate\Http\RedirectResponse;
@@ -48,12 +46,8 @@ class CustomerBookingsController extends Controller
 
     public function show(Request $request, string $booking): View
     {
-        $timezone = BusinessTime::timezone();
-
         return view('customer.bookings.show', [
             'booking' => $this->bookings->detail($this->bookings->find($request->user(), $booking)),
-            'days' => BookingOptions::days($timezone),
-            'windows' => BookingOptions::windows(),
         ]);
     }
 
@@ -68,24 +62,19 @@ class CustomerBookingsController extends Controller
     }
 
     /**
-     * Move the booking to another day and arrival window (same rules as the app: until 24 hours before).
+     * Move the booking to another date and time (same rules as the app: until 24 hours before).
      */
     public function reschedule(Request $request, string $booking, BookingRescheduleService $rescheduler): RedirectResponse
     {
         $validated = $request->validate([
             'preferred_date' => ['required', 'date_format:Y-m-d'],
-            'time_window' => ['required', Rule::in(array_keys(BookingOptions::TIME_WINDOWS))],
+            'preferred_start_time' => ['required', 'date_format:H:i'],
         ]);
 
         $serviceRequest = $this->bookings->find($request->user(), $booking);
-        $window = BookingOptions::TIME_WINDOWS[$validated['time_window']];
 
         try {
-            $rescheduler->reschedule($serviceRequest, [
-                'preferred_date' => $validated['preferred_date'],
-                'preferred_start_time' => $window['start'],
-                'preferred_end_time' => $window['end'],
-            ]);
+            $rescheduler->reschedule($serviceRequest, $validated);
         } catch (ValidationException $e) {
             return back()->withErrors(['reschedule' => collect($e->errors())->flatten()->first()])->withInput();
         }

@@ -8,6 +8,7 @@ use App\Enums\ServiceRequestStatus;
 use App\Exceptions\ProviderActionException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Provider\AssignTechnicianRequest;
+use App\Http\Requests\Provider\SetCrewRequest;
 use App\Http\Requests\Provider\UpdateQuoteRequest;
 use App\Services\Bidding\BiddingService;
 use App\Services\Provider\PartnerOffers;
@@ -113,19 +114,19 @@ class ProviderRequestController extends Controller
     }
 
     /**
-     * Add a helper to the job's crew.
+     * Set the whole crew: one primary technician, the rest helpers.
      */
-    public function addHelper(AssignTechnicianRequest $request, int $id, ProviderJobDispatch $dispatch): RedirectResponse
+    public function setCrew(SetCrewRequest $request, int $id, ProviderJobDispatch $dispatch): RedirectResponse
     {
         $jobRequest = $this->requests->findJobRequest($request->user(), $id);
 
         try {
-            $dispatch->addHelper($request->user(), $jobRequest->serviceRequest, (int) $request->validated('technician_id'));
+            $dispatch->setCrew($request->user(), $jobRequest->serviceRequest, $request->primaryId(), $request->helperIds());
         } catch (ProviderActionException $e) {
-            return back()->with('error', $e->getMessage());
+            return back()->withInput()->with('error', $e->getMessage());
         }
 
-        return back()->with('success', 'Helper added to the crew.');
+        return back()->with('success', 'Crew saved.');
     }
 
     /**

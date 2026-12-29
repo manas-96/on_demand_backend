@@ -21,7 +21,7 @@
         @method('PUT')
 
         @if($errors->any())
-            <div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1">
+            <div data-error-summary class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1">
                 @foreach($errors->all() as $error)
                     <div>• {{ $error }}</div>
                 @endforeach

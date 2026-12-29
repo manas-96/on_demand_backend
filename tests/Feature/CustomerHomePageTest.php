@@ -162,6 +162,38 @@ class CustomerHomePageTest extends TestCase
             ->assertDontSee('See all services');
     }
 
+    public function test_live_search_suggests_active_categories_and_services_to_guests(): void
+    {
+        $this->getJson(route('customer.search.suggestions', ['q' => 'CLEAN']))
+            ->assertOk()
+            ->assertExactJson(['suggestions' => [
+                ['name' => 'Cleaning & Organization', 'detail' => 'Category', 'href' => route('customer.services.show', 'cleaning-organization')],
+                ['name' => 'Deep Cleaning', 'detail' => 'Cleaning & Organization', 'href' => route('customer.booking.create', 'deep-cleaning')],
+            ]]);
+
+        $this->getJson(route('customer.search.suggestions', ['q' => 'hidden']))->assertExactJson(['suggestions' => []]);
+        $this->getJson(route('customer.search.suggestions', ['q' => ' ']))->assertExactJson(['suggestions' => []]);
+        $this->getJson(route('customer.search.suggestions', ['q' => str_repeat('a', 101)]))->assertUnprocessable();
+    }
+
+    public function test_live_search_puts_name_matches_ahead_of_tag_and_category_matches(): void
+    {
+        foreach (range(1, 6) as $number) {
+            ServiceCategory::create([
+                'parent_id' => $this->cleaning->id, 'name' => "Tidy-up {$number}", 'slug' => "tidy-up-{$number}", 'is_active' => true,
+            ]);
+        }
+        ServiceCategory::create([
+            'parent_id' => $this->cleaning->id, 'name' => 'Carpet Cleaning', 'slug' => 'carpet-cleaning', 'is_active' => true,
+        ]);
+
+        $services = collect($this->getJson(route('customer.search.suggestions', ['q' => 'cleaning']))->json('suggestions'))
+            ->where('detail', '!=', 'Category')->pluck('name');
+
+        $this->assertCount(6, $services);
+        $this->assertSame(['Deep Cleaning', 'Carpet Cleaning'], $services->take(2)->all());
+    }
+
     public function test_category_icons_follow_keywords(): void
     {
         $this->assertSame('cleaning', ServiceCategoryIcon::for('Cleaning & Organization'));

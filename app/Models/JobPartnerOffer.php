@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * A company's offer of one job to an independent pro, for a fixed fee, as primary technician or helper.
+ * A company's offer of one job to an independent pro, for a fixed fee, as a helper.
  * Offers sent together share a `slot`: the first pro to accept fills it.
  */
 class JobPartnerOffer extends Model
@@ -18,6 +18,7 @@ class JobPartnerOffer extends Model
     /** @use HasFactory<JobPartnerOfferFactory> */
     use HasFactory;
 
+    /** Only on offers sent before pros were limited to helping; new offers are always helper. */
     public const ROLE_PRIMARY = 'primary';
 
     public const ROLE_HELPER = 'helper';

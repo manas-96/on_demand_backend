@@ -285,6 +285,18 @@ class CustomerWebAuthTest extends TestCase
 
     // Booking as a guest
 
+    public function test_guest_opening_the_booking_form_logs_in_and_lands_on_it(): void
+    {
+        $this->bookableService('leak-repair');
+        $customer = $this->account(UserRole::Customer);
+
+        $this->get('/book/leak-repair')->assertRedirect('/login?intent=booking');
+        $this->post('/login', ['email' => self::EMAIL, 'password' => 'secret-pass', 'intent' => 'booking'])->assertRedirect('/verify');
+        $this->post('/verify', ['code' => $this->codeFor($customer)])->assertRedirect('/book/leak-repair');
+
+        $this->get('/book/leak-repair')->assertOk()->assertSee('Continue to payment');
+    }
+
     public function test_guest_booking_submit_saves_the_form_and_asks_to_log_in(): void
     {
         $this->post('/book/leak-repair', ['title' => 'Leak under the sink', 'description' => 'Dripping all night'])
@@ -292,7 +304,7 @@ class CustomerWebAuthTest extends TestCase
 
         $this->get('/login?intent=booking')
             ->assertOk()
-            ->assertSee('Log in to send your request')
+            ->assertSee('Log in to book a service')
             ->assertSee('name="intent" value="booking"', false);
     }
 

@@ -18,7 +18,7 @@
     </div>
 
     @if($errors->any())
-        <div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1">
+        <div data-error-summary class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1">
             <p class="font-bold">Please correct the following errors:</p>
             <ul class="list-disc list-inside text-xs">
                 @foreach($errors->all() as $error)

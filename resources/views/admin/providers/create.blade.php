@@ -2,13 +2,18 @@
 
 @section('title', 'Add New Service Provider')
 
+@php
+    $providerType = old('provider_type', 'company');
+    $typeCard = 'flex cursor-pointer flex-col gap-1 rounded-xl border-2 border-slate-800 bg-slate-950 p-4 transition has-[:checked]:border-amber-400 has-[:checked]:bg-amber-400/5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-amber-400';
+@endphp
+
 @section('content')
 <div class="max-w-3xl mx-auto space-y-6">
     <!-- Header -->
     <div class="flex items-center justify-between">
         <div>
             <h2 class="text-xl font-bold text-white tracking-tight">Register New Service Provider</h2>
-            <p class="text-xs text-slate-400 mt-1">Create a new provider company profile and primary account credentials.</p>
+            <p class="text-xs text-slate-400 mt-1">Add a company or an independent pro. The account is approved right away and needs no email code.</p>
         </div>
         <a href="{{ route('admin.providers.index') }}" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold border border-slate-700 transition">
             &larr; Back to Providers
@@ -18,24 +23,41 @@
     <!-- Form Panel -->
     <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 md:p-8 backdrop-blur-xl space-y-6">
         @if ($errors->any())
-            <div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1">
+            <div data-error-summary class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1">
                 @foreach ($errors->all() as $error)
                     <div>• {{ $error }}</div>
                 @endforeach
             </div>
         @endif
 
-        <form method="POST" action="{{ route('admin.providers.store') }}" class="space-y-6">
+        <form method="POST" action="{{ route('admin.providers.store') }}" enctype="multipart/form-data" class="space-y-6" id="provider-create-form">
             @csrf
+
+            <!-- Provider type: same two types as the signup page -->
+            <fieldset>
+                <legend class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2 w-full mb-4">Provider Type</legend>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label class="{{ $typeCard }}">
+                        <input type="radio" name="provider_type" value="company" class="sr-only" @checked($providerType === 'company')>
+                        <span class="text-sm font-bold text-white">🏢 Company with technicians</span>
+                        <span class="text-xs text-slate-400">Adds a team, assigns jobs to them, and tracks them in the field.</span>
+                    </label>
+                    <label class="{{ $typeCard }}">
+                        <input type="radio" name="provider_type" value="individual" class="sr-only" @checked($providerType === 'individual')>
+                        <span class="text-sm font-bold text-white">🧰 Independent pro</span>
+                        <span class="text-xs text-slate-400">Works alone and does every job in the mobile app. Listed under their own name.</span>
+                    </label>
+                </div>
+            </fieldset>
 
             <!-- Section 1: Company Information -->
             <div class="space-y-4">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">1. Company & Business Details</h3>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">1. <span data-provider-type="company">Company & Business Details</span><span data-provider-type="individual">Location & Service Area</span></h3>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4" data-provider-type="company">
                     <div>
                         <label for="company_name" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Company Name *</label>
-                        <input type="text" id="company_name" name="company_name" value="{{ old('company_name') }}" required placeholder="e.g. Apex Home Services" 
+                        <input type="text" id="company_name" name="company_name" value="{{ old('company_name') }}" required data-required-for="company" placeholder="e.g. Apex Home Services" 
                                class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
                     </div>
 
@@ -53,17 +75,20 @@
                         <input type="text" id="address" name="address" value="{{ old('address') }}" required autocomplete="off"
                                placeholder="Start typing street address or location for Google suggestions..." 
                                class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
-                        <input type="hidden" id="latitude" name="latitude" value="{{ old('latitude') }}">
-                        <input type="hidden" id="longitude" name="longitude" value="{{ old('longitude') }}">
 
                         <!-- Auto-fetch Address Suggestions Dropdown -->
                         <div id="address-suggestions" class="hidden absolute left-0 right-0 top-full mt-1 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl z-50 max-h-60 overflow-y-auto">
                         </div>
                     </div>
 
-                    <div class="mt-2 text-xs flex items-center justify-end text-slate-400">
-                        <span class="text-slate-500 italic">Type address for live Google suggestions</span>
-                    </div>
+                    <p id="location-status" class="mt-2 text-xs text-slate-400">Pick a suggestion to set the location. Jobs are matched by distance from it.</p>
+                    <details id="coordinates" class="mt-2 text-xs text-slate-400" @if ($errors->hasAny(['latitude', 'longitude'])) open @endif>
+                        <summary class="cursor-pointer hover:text-slate-200">Coordinates (filled in from the address)</summary>
+                        <div class="grid grid-cols-2 gap-3 mt-3">
+                            <input type="number" step="any" min="-90" max="90" id="latitude" name="latitude" value="{{ old('latitude') }}" aria-label="Latitude" placeholder="Latitude (e.g. 40.7128)" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
+                            <input type="number" step="any" min="-180" max="180" id="longitude" name="longitude" value="{{ old('longitude') }}" aria-label="Longitude" placeholder="Longitude (e.g. -74.0060)" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
+                        </div>
+                    </details>
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -84,18 +109,18 @@
 
             <!-- Section 2: Contact Person & User Credentials -->
             <div class="space-y-4 pt-2">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">2. Contact Person & Account Access</h3>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">2. <span data-provider-type="company">Contact Person & Account Access</span><span data-provider-type="individual">Pro & Account Access</span></h3>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                        <label for="name" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Contact Name *</label>
+                        <label for="name" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2"><span data-provider-type="company">Contact Name *</span><span data-provider-type="individual">Full Name *</span></label>
                         <input type="text" id="name" name="name" value="{{ old('name') }}" required placeholder="e.g. Robert Smith" 
                                class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
                     </div>
 
                     <div>
-                        <label for="phone" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Phone Number</label>
-                        <input type="text" id="phone" name="phone" value="{{ old('phone') }}" placeholder="e.g. +1 (555) 234-5678" 
+                        <label for="phone" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Phone Number<span data-provider-type="individual"> *</span></label>
+                        <input type="text" id="phone" name="phone" value="{{ old('phone') }}" data-required-for="individual" placeholder="e.g. +1 (555) 234-5678" 
                                class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
                     </div>
                 </div>
@@ -124,7 +149,7 @@
             <!-- Section 3: Service Categories Offered (Clickable Parent Categories) -->
             @if(isset($categories) && $categories->count() > 0)
                 <div class="space-y-4 pt-2">
-                    <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">3. Service Categories Offered (Optional)</h3>
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">3. Service Categories Offered *</h3>
                     <p class="text-xs text-slate-400">Click on any parent service category below to view and select its offered subcategories.</p>
 
                     <div class="space-y-3 max-h-[500px] overflow-y-auto pr-1">
@@ -227,6 +252,25 @@
                 </div>
             @endif
 
+            <!-- Section 4: Verification documents, per provider type -->
+            <div class="space-y-4 pt-2">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">4. Verification Documents *</h3>
+                <p class="text-xs text-slate-400">Only admins can open these. PDF or image (photo: image only), up to 10 MB each.@if ($errors->any()) <span class="text-amber-400">Please choose the files again.</span>@endif</p>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    @foreach (\App\Enums\ProviderDocumentType::cases() as $document)
+                        @php
+                            $neededBy = collect(\App\Enums\ProviderType::cases())->filter(fn ($type) => in_array($document, $type->requiredDocuments(), true))->map->value->implode(' ');
+                        @endphp
+                        <div data-provider-type="{{ $neededBy }}">
+                            <label for="{{ $document->field() }}" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">{{ $document === \App\Enums\ProviderDocumentType::Photo ? 'Photo of the pro' : $document->label() }} *</label>
+                            <input type="file" id="{{ $document->field() }}" name="{{ $document->field() }}" data-required-for="{{ $neededBy }}" required
+                                   accept="{{ collect($document->allowedMimes())->map(fn ($ext) => '.'.$ext)->implode(',') }}"
+                                   class="w-full text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:text-slate-200">
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+
             <!-- Submit buttons -->
             <div class="pt-4 flex items-center justify-end space-x-3 border-t border-slate-800">
                 <a href="{{ route('admin.providers.index') }}" class="px-5 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-semibold text-sm hover:bg-slate-700 transition">
@@ -241,6 +285,35 @@
 </div>
 
 <script>
+    // Company vs independent pro: show the fields and documents each type needs, and only require those.
+    (() => {
+        const form = document.getElementById('provider-create-form');
+        const apply = () => {
+            const type = form.querySelector('input[name="provider_type"]:checked')?.value ?? 'company';
+            form.querySelectorAll('[data-provider-type]').forEach((el) => {
+                const visible = el.dataset.providerType.split(' ').includes(type);
+                el.hidden = !visible;
+                el.style.display = visible ? '' : 'none';
+                el.querySelectorAll('input, select, textarea').forEach((input) => { input.disabled = !visible; });
+            });
+            form.querySelectorAll('[data-required-for]').forEach((input) => {
+                input.required = input.dataset.requiredFor.split(' ').includes(type);
+            });
+        };
+        form.querySelectorAll('input[name="provider_type"]').forEach((radio) => radio.addEventListener('change', apply));
+        apply();
+
+        form.addEventListener('submit', (event) => {
+            if (form.elements.latitude.value && form.elements.longitude.value) { return; }
+            event.preventDefault();
+            const status = document.getElementById('location-status');
+            status.textContent = 'Pick the address from the suggestions, or enter its coordinates below.';
+            status.className = 'mt-2 text-xs text-rose-400';
+            document.getElementById('coordinates').open = true;
+            status.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+    })();
+
     document.addEventListener('DOMContentLoaded', function() {
         const addressInput = document.getElementById('address');
         const suggestionsBox = document.getElementById('address-suggestions');
@@ -327,6 +400,10 @@
         function setCoordinates(lat, lng) {
             latInput.value = parseFloat(lat);
             lngInput.value = parseFloat(lng);
+            [latInput, lngInput].forEach((input) => input.dispatchEvent(new Event('change', { bubbles: true })));
+            const status = document.getElementById('location-status');
+            status.textContent = `Location set (${latInput.value}, ${lngInput.value})`;
+            status.className = 'mt-2 text-xs text-emerald-400';
         }
 
         document.addEventListener('click', function(e) {

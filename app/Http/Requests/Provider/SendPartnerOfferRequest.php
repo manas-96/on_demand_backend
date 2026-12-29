@@ -8,7 +8,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
- * A company offers a job to independent pros: who, as what, for how much, and for how long.
+ * A company offers a helper spot on a job to independent pros: who, for how much, and for how long.
  */
 class SendPartnerOfferRequest extends FormRequest
 {
@@ -25,7 +25,8 @@ class SendPartnerOfferRequest extends FormRequest
         return [
             'pro_ids' => ['required', 'array', 'min:1', 'max:'.PartnerOffers::MAX_PROS_PER_OFFER],
             'pro_ids.*' => ['integer', 'distinct'],
-            'role' => ['required', Rule::in([JobPartnerOffer::ROLE_PRIMARY, JobPartnerOffer::ROLE_HELPER])],
+            // Optional: pros can only be helpers. 'primary' passes here so PartnerOffers can explain the refusal.
+            'role' => ['nullable', Rule::in([JobPartnerOffer::ROLE_PRIMARY, JobPartnerOffer::ROLE_HELPER])],
             'fee' => ['required', 'numeric', 'min:1', 'max:100000'],
             'callout_fee' => ['nullable', 'numeric', 'min:0', 'lte:fee'],
             'expires_in_hours' => ['required', 'integer', 'min:1', 'max:72'],
@@ -46,7 +47,7 @@ class SendPartnerOfferRequest extends FormRequest
     }
 
     /**
-     * @return array{role: string, fee: string, callout_fee: ?string, expires_in_hours: int, message: ?string}
+     * @return array{role?: ?string, fee: string, callout_fee: ?string, expires_in_hours: int, message: ?string}
      */
     public function terms(): array
     {

@@ -354,6 +354,7 @@
 
             @php
                 $isAssignmentLocked = ! $serviceRequest->isTechnicianAssignmentAllowed();
+                $isClosed = $isCompleted || $statusVal === 'cancelled';
             @endphp
 
             @if($isAssignmentLocked)
@@ -383,7 +384,67 @@
                         <span>+ Add Technician</span>
                     </a>
                 </div>
-            @else
+            @elseif(! auth()->user()->providerProfile?->isIndividual() && ! $isClosed)
+                @php
+                    $crewRowIds = $technicians->pluck('user_id')->all();
+                    $primaryId = (int) old('primary_id', $assignment?->technician_id);
+                    $helperIds = array_map('intval', old('primary_id') !== null ? (array) old('helper_ids', []) : $crew->pluck('technician_id')->all());
+                    $primaryNotListed = $assignment && ! in_array($assignment->technician_id, $crewRowIds, true);
+                @endphp
+                <form action="{{ route('provider.requests.crew.update', $jobRequest->id) }}" method="POST" class="space-y-3" id="crew-form">
+                    @csrf
+                    @method('PUT')
+                    <p class="text-[11px] text-slate-500">Tick everyone who works on this job, then mark one as primary. The others are helpers: they see the job, check in and post progress. Only the primary inspects, quotes and completes it.</p>
+                    <div class="max-h-72 overflow-y-auto divide-y divide-slate-800 rounded-xl bg-slate-950/60 border border-slate-800">
+                        @if($primaryNotListed)
+                            <div class="flex items-center justify-between gap-3 px-3 py-2.5">
+                                <div>
+                                    <div class="text-sm font-semibold text-white">{{ $assignment->technician?->name }}</div>
+                                    <div class="text-[11px] text-slate-400">{{ $assignment->partner_offer_id ? 'Independent pro, leads this job now. Choosing another primary takes them off the job.' : 'Not active, leads this job now. Choosing another primary takes them off the job.' }}</div>
+                                </div>
+                                <label class="flex items-center gap-1.5 text-xs font-semibold text-slate-300 cursor-pointer">
+                                    <input type="radio" name="primary_id" value="{{ $assignment->technician_id }}" required @checked($primaryId === $assignment->technician_id) class="accent-amber-400">
+                                    Primary
+                                </label>
+                            </div>
+                        @endif
+                        @foreach($technicians as $tech)
+                            <div class="flex items-center justify-between gap-3 px-3 py-2.5" data-crew-row>
+                                <label class="flex items-center gap-3 min-w-0 cursor-pointer">
+                                    <input type="checkbox" name="helper_ids[]" value="{{ $tech->user_id }}" @checked($primaryId === $tech->user_id || in_array($tech->user_id, $helperIds, true)) class="accent-amber-400">
+                                    <span class="min-w-0">
+                                        <span class="block text-sm font-semibold text-white truncate">{{ $tech->user_id === $tech->provider_id ? 'Me ('.($tech->user->name ?? 'You').')' : ($tech->user->name ?? 'Technician') }}</span>
+                                        @if($tech->qualification)
+                                            <span class="block text-[11px] text-slate-400 truncate">{{ $tech->qualification }}</span>
+                                        @endif
+                                    </span>
+                                </label>
+                                <label class="flex items-center gap-1.5 text-xs font-semibold text-slate-300 cursor-pointer">
+                                    <input type="radio" name="primary_id" value="{{ $tech->user_id }}" required @checked($primaryId === $tech->user_id) class="accent-amber-400">
+                                    Primary
+                                </label>
+                            </div>
+                        @endforeach
+                    </div>
+                    @if($errors->hasAny(['primary_id', 'helper_ids', 'helper_ids.*']))
+                        <div class="text-xs text-rose-400">{{ $errors->first('primary_id') ?: 'Some of the technicians picked are not valid. Refresh and try again.' }}</div>
+                    @endif
+                    <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700 transition">
+                        {{ $assignment ? 'Save Crew' : 'Assign Crew' }}
+                    </button>
+                </form>
+                <script>
+                    // The primary is always on the job: picking one ticks them, unticking them clears the choice.
+                    document.getElementById('crew-form').addEventListener('change', function (event) {
+                        const row = event.target.closest('[data-crew-row]');
+                        if (! row) return;
+                        const onJob = row.querySelector('input[type=checkbox]');
+                        const primary = row.querySelector('input[type=radio]');
+                        if (event.target === primary) onJob.checked = true;
+                        if (event.target === onJob && ! onJob.checked) primary.checked = false;
+                    });
+                </script>
+            @elseif(! $isClosed)
                 <form action="{{ route('provider.requests.assign-technician', $jobRequest->id) }}" method="POST" class="space-y-4">
                     @csrf
                     <div>
@@ -403,17 +464,12 @@
                 </form>
             @endif
 
-            @if($assignment && ! $isCompleted && $statusVal !== 'cancelled')
-                @php
-                    $crewIds = $crew->pluck('technician_id')->push($assignment->technician_id)->all();
-                    $crewCandidates = $technicians->reject(fn ($tech) => in_array($tech->user_id, $crewIds, true));
-                @endphp
+            @if($crew->isNotEmpty() && ! $isClosed)
                 <div class="pt-4 border-t border-slate-800 space-y-3">
                     <div>
                         <div class="text-xs font-bold text-slate-400 uppercase tracking-wider">Crew helpers</div>
-                        <p class="text-[11px] text-slate-500">Helpers see the job and can check in and post progress. Only the primary inspects, quotes and completes it.</p>
                     </div>
-                    @forelse($crew as $helper)
+                    @foreach($crew as $helper)
                         <div class="flex items-center justify-between p-3 rounded-xl bg-slate-950/60 border border-slate-800">
                             <div>
                                 <div class="text-sm font-semibold text-white">{{ $helper->technician?->name }}</div>
@@ -425,21 +481,7 @@
                                 <button type="submit" class="text-xs font-semibold text-rose-400 hover:text-rose-300">Remove</button>
                             </form>
                         </div>
-                    @empty
-                        <p class="text-xs text-slate-500">No helpers yet.</p>
-                    @endforelse
-                    @if($crewCandidates->isNotEmpty())
-                        <form action="{{ route('provider.requests.crew.store', $jobRequest->id) }}" method="POST" class="flex gap-2">
-                            @csrf
-                            <select name="technician_id" required class="flex-1 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-400">
-                                <option value="">-- Add a helper --</option>
-                                @foreach($crewCandidates as $tech)
-                                    <option value="{{ $tech->user_id }}">{{ $tech->user_id === $tech->provider_id ? 'Me ('.($tech->user->name ?? 'You').')' : ($tech->user->name ?? 'Technician') }}</option>
-                                @endforeach
-                            </select>
-                            <button type="submit" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">Add</button>
-                        </form>
-                    @endif
+                    @endforeach
                 </div>
             @endif
         </div>
@@ -450,7 +492,7 @@
     <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 backdrop-blur-xl space-y-4">
         <div>
             <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Hire an independent pro</h3>
-            <p class="text-[11px] text-slate-500 mt-1">Offer this job to independent pros for a fixed fee. The first to accept is assigned automatically. The fee comes out of this job's earnings when the customer pays; if you take the pro off after they arrive, they get the call-out fee.</p>
+            <p class="text-[11px] text-slate-500 mt-1">Offer a helper spot on this job to independent pros for a fixed fee. The first to accept joins the crew automatically; your primary technician still leads. The fee comes out of this job's earnings when the customer pays; if you take the pro off after they arrive, they get the call-out fee.</p>
         </div>
 
         @if($partnerOffers->isNotEmpty())
@@ -476,7 +518,9 @@
         @endif
 
         @if($canOfferPartners ?? false)
-            @if($partnerCandidates->isEmpty())
+            @if(! $assignment)
+                <p class="text-xs text-slate-500">Assign one of your own technicians as primary first. Independent pros can only join as helpers.</p>
+            @elseif($partnerCandidates->isEmpty())
                 <p class="text-xs text-slate-500">No independent pros are available for this job right now.</p>
             @else
                 <form method="POST" action="{{ route('provider.requests.partner-offers.store', $jobRequest->id) }}" class="space-y-3">
@@ -492,11 +536,7 @@
                             </label>
                         @endforeach
                     </div>
-                    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-                        <select name="role" class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
-                            <option value="primary" @selected(old('role') === 'primary')>Lead technician</option>
-                            <option value="helper" @selected(old('role') === 'helper') @disabled(! $assignment)>Helper</option>
-                        </select>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                         <input type="number" name="fee" step="0.01" min="1" value="{{ old('fee') }}" required placeholder="Fee ($)" class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
                         <input type="number" name="callout_fee" step="0.01" min="0" value="{{ old('callout_fee') }}" placeholder="Call-out fee ($)" class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
                         <select name="expires_in_hours" class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
@@ -506,7 +546,7 @@
                         </select>
                     </div>
                     <input type="text" name="message" maxlength="500" value="{{ old('message') }}" placeholder="Note for the pro (optional)" class="w-full bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white">
-                    @if($errors->hasAny(['pro_ids', 'role', 'fee', 'callout_fee', 'expires_in_hours', 'message']))
+                    @if($errors->hasAny(['pro_ids', 'fee', 'callout_fee', 'expires_in_hours', 'message']))
                         <div class="text-xs text-rose-400">{{ $errors->first() }}</div>
                     @endif
                     <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm border border-slate-700">Send offer</button>

@@ -130,7 +130,7 @@
                     </div>
 
                     @if ($errors->any())
-                        <div class="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm">
+                        <div data-error-summary class="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm">
                             <ul class="list-disc list-inside space-y-1">
                                 @foreach ($errors->all() as $error)
                                     <li>{{ $error }}</li>
@@ -183,5 +183,6 @@
         &copy; {{ date('Y') }} Grab A Hand Engine. All rights reserved.
     </footer>
 
+    <x-clear-errors-on-input />
 </body>
 </html>

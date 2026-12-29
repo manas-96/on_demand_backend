@@ -13,6 +13,7 @@ use App\Models\ServiceRequest;
 use App\Models\TechnicianProfile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /**
@@ -206,17 +207,111 @@ class CrewAssignmentTest extends TestCase
 
     public function test_provider_web_panel_manages_the_crew(): void
     {
-        $this->actingAs($this->provider)->post(route('provider.requests.assign-technician', $this->invitation->id), ['technician_id' => $this->lead->id]);
-        $this->actingAs($this->provider)->post(route('provider.requests.crew.store', $this->invitation->id), ['technician_id' => $this->helper->id])
-            ->assertSessionHas('success', 'Helper added to the crew.');
+        $this->actingAs($this->provider)->get(route('provider.requests.show', $this->invitation->id))
+            ->assertOk()
+            ->assertSee('Assign Crew');
+
+        $this->actingAs($this->provider)->put(route('provider.requests.crew.update', $this->invitation->id), ['helper_ids' => [$this->helper->id]])
+            ->assertSessionHasErrors('primary_id');
+
+        // The form also ticks the primary's own checkbox.
+        $this->actingAs($this->provider)->put(route('provider.requests.crew.update', $this->invitation->id), [
+            'primary_id' => $this->lead->id,
+            'helper_ids' => [$this->lead->id, $this->helper->id],
+        ])->assertSessionHas('success', 'Crew saved.');
 
         $this->actingAs($this->provider)->get(route('provider.requests.show', $this->invitation->id))
             ->assertOk()
             ->assertSee('Crew helpers')
-            ->assertSee('Helper Tech');
+            ->assertSee('Helper Tech')
+            ->assertSee('Save Crew');
 
         $this->actingAs($this->provider)->delete(route('provider.requests.crew.destroy', [$this->invitation->id, $this->helper->id]))
             ->assertSessionHas('success', 'Helper removed from the crew.');
         $this->assertSame(JobAssignmentStatus::Declined, $this->helperAssignment()->status);
+    }
+
+    /**
+     * @param  list<User>  $helpers
+     */
+    private function setCrew(User $primary, array $helpers): TestResponse
+    {
+        return $this->actingAs($this->provider, 'sanctum')->putJson("/api/v1/provider/requests/{$this->booking->id}/crew", [
+            'primary_id' => $primary->id,
+            'helper_ids' => array_map(fn (User $helper) => $helper->id, $helpers),
+        ]);
+    }
+
+    public function test_the_whole_team_is_assigned_at_once(): void
+    {
+        $third = $this->makeTechnician('Third Tech');
+
+        $this->setCrew($this->lead, [$this->helper, $third])
+            ->assertOk()
+            ->assertJsonPath('message', 'Crew saved.')
+            ->assertJsonPath('data.assignment.technician.name', 'Lead Tech')
+            ->assertJsonPath('data.crew.*.name', ['Helper Tech', 'Third Tech']);
+
+        $this->assertSame(3, JobAssignment::count());
+        $this->assertSame(1, JobAssignment::primary()->count());
+        $this->assertDatabaseHas('notifications', ['user_id' => $this->lead->id, 'title' => 'New Job Assignment']);
+        $this->assertDatabaseHas('notifications', ['user_id' => $third->id, 'title' => 'Added to a crew']);
+        $this->assertSame(ServiceRequestStatus::Assigned, $this->booking->fresh()->status);
+    }
+
+    public function test_saving_the_crew_again_keeps_check_ins_and_removes_unticked_helpers(): void
+    {
+        $third = $this->makeTechnician('Third Tech');
+        $this->setCrew($this->lead, [$this->helper])->assertOk();
+        JobAssignment::query()->update(['status' => JobAssignmentStatus::Arrived, 'arrived_at' => now()]);
+
+        $this->setCrew($this->lead, [$third])->assertOk()->assertJsonPath('data.crew.*.name', ['Third Tech']);
+
+        $this->assertSame(JobAssignmentStatus::Arrived, JobAssignment::primary()->sole()->status);
+        $this->assertSame(JobAssignmentStatus::Declined, $this->helperAssignment()->status);
+    }
+
+    public function test_swapping_the_primary_keeps_the_old_one_as_a_helper(): void
+    {
+        $this->setCrew($this->lead, [$this->helper])->assertOk();
+        JobAssignment::primary()->update(['status' => JobAssignmentStatus::Arrived, 'arrived_at' => now()]);
+
+        $this->setCrew($this->helper, [$this->lead])
+            ->assertOk()
+            ->assertJsonPath('data.assignment.technician.name', 'Helper Tech')
+            ->assertJsonPath('data.crew.*.name', ['Lead Tech']);
+
+        $this->assertSame(2, JobAssignment::count());
+        $oldLead = JobAssignment::where('technician_id', $this->lead->id)->sole();
+        $this->assertFalse($oldLead->is_primary);
+        $this->assertSame(JobAssignmentStatus::Arrived, $oldLead->status);
+        $this->assertNotNull($oldLead->arrived_at);
+    }
+
+    public function test_the_crew_only_takes_the_companys_own_active_technicians(): void
+    {
+        $outsider = User::factory()->create(['role' => UserRole::Technician]);
+
+        $this->setCrew($outsider, [$this->helper])->assertUnprocessable();
+        $this->setCrew($this->lead, [$outsider])->assertUnprocessable();
+        $this->assertSame(0, JobAssignment::count());
+
+        // A primary deactivated after being assigned can stay, and so does a deactivated helper.
+        $this->setCrew($this->lead, [$this->helper])->assertOk();
+        TechnicianProfile::whereIn('user_id', [$this->lead->id, $this->helper->id])->update(['is_active' => false]);
+        $third = $this->makeTechnician('Third Tech');
+
+        $this->setCrew($this->lead, [$third])->assertOk()->assertJsonPath('data.crew.*.name', ['Helper Tech', 'Third Tech']);
+    }
+
+    public function test_the_crew_cannot_be_set_before_the_booking_date_or_on_a_closed_job(): void
+    {
+        $this->booking->update(['preferred_date' => today()->addDays(5)->toDateString()]);
+        $this->setCrew($this->lead, [$this->helper])->assertUnprocessable()->assertJsonStructure(['unlock_date']);
+
+        $this->booking->update(['preferred_date' => today()->toDateString(), 'status' => ServiceRequestStatus::Cancelled]);
+        $this->setCrew($this->lead, [])->assertUnprocessable()->assertJsonPath('message', 'The crew cannot change on a closed job.');
+
+        $this->assertSame(0, JobAssignment::count());
     }
 }

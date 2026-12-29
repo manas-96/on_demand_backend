@@ -15,6 +15,10 @@ class CustomerCatalog
 
     private const TAGS_ON_SERVICE = 5;
 
+    private const CATEGORIES_SUGGESTED = 3;
+
+    private const SERVICES_SUGGESTED = 6;
+
     /**
      * Active parent categories with their active services, in admin order.
      *
@@ -107,6 +111,31 @@ class CustomerCatalog
             'categories' => $matchingCategories->map(fn (ServiceCategory $category): array => $this->categoryCard($category))->values()->all(),
             'services' => $services->map(fn (ServiceCategory $service): array => $this->serviceCard($service))->values()->all(),
         ];
+    }
+
+    /**
+     * The first few search matches for the live search field: categories, then services, each with
+     * matches on the name itself ahead of matches on tags or the category.
+     *
+     * @return list<array{name: string, detail: string, href: string}>
+     */
+    public function suggest(string $search): array
+    {
+        $search = trim($search);
+
+        if ($search === '') {
+            return [];
+        }
+
+        $results = $this->search($this->activeCategories(), $search);
+        $nameFirst = fn (array $card): int => mb_stripos($card['name'], $search) === false ? 1 : 0;
+
+        $categories = collect($results['categories'])->sortBy($nameFirst)->take(self::CATEGORIES_SUGGESTED)
+            ->map(fn (array $card): array => ['name' => $card['name'], 'detail' => 'Category', 'href' => $card['href']]);
+        $services = collect($results['services'])->sortBy($nameFirst)->take(self::SERVICES_SUGGESTED)
+            ->map(fn (array $card): array => ['name' => $card['name'], 'detail' => $card['parent'], 'href' => $card['href']]);
+
+        return [...$categories->values(), ...$services->values()];
     }
 
     /**

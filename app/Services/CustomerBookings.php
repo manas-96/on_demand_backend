@@ -149,6 +149,7 @@ class CustomerBookings
                 ? 'Sent only to '.($this->companyName($booking->targetProvider) ?? 'your chosen pro')
                 : 'Sent to all nearby pros',
             'pro' => $this->pro($booking),
+            'pro_accepted' => $assignment !== null || in_array($booking->status, [ServiceRequestStatus::Awarded, ServiceRequestStatus::Assigned, ServiceRequestStatus::InProgress, ServiceRequestStatus::Completed], true),
             'technician' => $assignment?->technician ? [
                 'name' => $assignment->technician->name,
                 'initials' => self::initials($assignment->technician->name),
@@ -165,7 +166,8 @@ class CustomerBookings
                 'can_reschedule' => $booking->canBeRescheduled(),
                 'reschedule_until' => $booking->rescheduleDeadline()?->copy()->setTimezone($timezone)->format('D, M j \a\t g:i A'),
                 'current_date' => $booking->preferred_date?->toDateString(),
-                'current_window' => collect(BookingOptions::TIME_WINDOWS)->search(fn (array $window): bool => $window['start'] === substr((string) $booking->preferred_start_time, 0, 5)) ?: null,
+                'current_time' => $booking->preferred_start_time ? substr((string) $booking->preferred_start_time, 0, 5) : null,
+                'timezone' => $booking->localTimezone(),
             ],
             'address' => $booking->address_line,
             'booked_for' => $booking->is_for_other ? $booking->contact_name.' · '.$booking->contact_phone : null,
@@ -230,7 +232,7 @@ class CustomerBookings
             $booking->status === ServiceRequestStatus::Completed => ['label' => 'Balance due', 'tone' => 'orange', 'action' => 'Pay balance', 'href' => $show.'#pay', 'primary' => true, 'stage' => 4],
             $quote?->status === QuoteStatus::Pending => ['label' => 'Quote to approve', 'tone' => 'amber', 'action' => 'Review quote', 'href' => $show.'#quote', 'primary' => true, 'stage' => 2],
             $booking->status === ServiceRequestStatus::InProgress => ['label' => 'Work in progress', 'tone' => 'blue', 'action' => 'View details', 'href' => $show, 'primary' => false, 'stage' => 3],
-            in_array($booking->status, [ServiceRequestStatus::Assigned, ServiceRequestStatus::Awarded], true) => ['label' => $assignment?->technician ? 'Technician assigned' : 'Pro assigned', 'tone' => 'blue', 'action' => 'View details', 'href' => $show, 'primary' => false, 'stage' => 2],
+            in_array($booking->status, [ServiceRequestStatus::Assigned, ServiceRequestStatus::Awarded], true) => ['label' => $this->proStepLabel($booking, $assignment), 'tone' => 'blue', 'action' => 'View details', 'href' => $show, 'primary' => false, 'stage' => 2],
             (bool) $booking->target_provider_id => ['label' => 'Waiting for your pro', 'tone' => 'slate', 'action' => 'View details', 'href' => $show, 'primary' => false, 'stage' => 1],
             default => ['label' => 'Finding a pro', 'tone' => 'slate', 'action' => 'View details', 'href' => $show, 'primary' => false, 'stage' => 1],
         };
@@ -252,6 +254,18 @@ class CustomerBookings
     }
 
     /**
+     * A pro who accepted has not assigned anyone yet, so "assigned" is only used once that is true.
+     */
+    private function proStepLabel(ServiceRequest $booking, ?JobAssignment $assignment): string
+    {
+        return match (true) {
+            (bool) $assignment?->technician => 'Technician assigned',
+            $booking->status === ServiceRequestStatus::Awarded => 'Pro accepted',
+            default => 'Pro assigned',
+        };
+    }
+
+    /**
      * @return list<array{label: string, time: ?string, state: string}>
      */
     private function steps(ServiceRequest $booking, ?JobAssignment $assignment, ?Quote $quote, bool $isPaid): array
@@ -263,7 +277,7 @@ class CustomerBookings
         $steps = [
             ['Request placed', $at($booking->created_at)],
             ['Deposit paid', $at($booking->deposit_paid_at)],
-            [$assignment?->technician ? 'Technician assigned' : 'Pro assigned', $at($assignment?->assigned_at ?? $assignment?->created_at)],
+            [$stage >= 2 ? $this->proStepLabel($booking, $assignment) : ($booking->target_provider_id ? 'Waiting for your pro' : 'Finding a pro'), $at($assignment?->assigned_at ?? $assignment?->created_at)],
             ['Quote approved, work started', $at($assignment?->started_at)],
             ['Job completed', $at($assignment?->completed_at)],
             ['Paid in full', $isPaid ? $at($booking->invoices->firstWhere('status', InvoiceStatus::Paid)?->updated_at) : null],

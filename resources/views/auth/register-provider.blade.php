@@ -22,7 +22,7 @@
 
         <div class="bg-slate-800/80 border border-slate-700 rounded-2xl p-6 md:p-8 shadow-2xl shadow-amber-950/20 backdrop-blur">
             @if ($errors->any())
-                <div class="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm space-y-1">
+                <div data-error-summary class="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm space-y-1">
                     @foreach ($errors->all() as $error)
                         <div>• {{ $error }}</div>
                     @endforeach
@@ -262,6 +262,7 @@
         function setLocation(lat, lng, label) {
             latInput.value = Number(lat).toFixed(7);
             lngInput.value = Number(lng).toFixed(7);
+            [latInput, lngInput].forEach((input) => input.dispatchEvent(new Event('change', { bubbles: true })));
             manualLat.value = latInput.value;
             manualLng.value = lngInput.value;
             statusEl.textContent = (label || 'Location pinned') + ` (${latInput.value}, ${lngInput.value})`;

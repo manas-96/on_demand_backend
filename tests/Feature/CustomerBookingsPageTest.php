@@ -235,22 +235,22 @@ class CustomerBookingsPageTest extends TestCase
         $this->assertSame(ServiceRequestStatus::InProgress, $started->fresh()->status);
     }
 
-    public function test_rescheduling_to_another_day_and_window(): void
+    public function test_rescheduling_to_another_date_and_time(): void
     {
         $booking = $this->booking(ServiceRequestStatus::Submitted);
 
-        $this->actingAs($this->customer)->post('/bookings/'.$booking->request_number.'/reschedule', ['preferred_date' => '2026-12-10', 'time_window' => 'morning'])
+        $this->actingAs($this->customer)->post('/bookings/'.$booking->request_number.'/reschedule', ['preferred_date' => '2026-12-10', 'preferred_start_time' => '09:15'])
             ->assertRedirect('/bookings/'.$booking->request_number)
             ->assertSessionHas('status', 'Booking rescheduled. Your pro has been told.');
 
         $booking->refresh();
         $this->assertSame('2026-12-10', $booking->preferred_date->toDateString());
-        $this->assertStringStartsWith('08:00', $booking->preferred_start_time);
-        $this->assertStringStartsWith('12:00', $booking->preferred_end_time);
+        $this->assertStringStartsWith('09:15', $booking->preferred_start_time);
+        $this->assertNull($booking->preferred_end_time);
 
         // Same slot again is refused with the service's reason.
         $this->from('/bookings/'.$booking->request_number)
-            ->post('/bookings/'.$booking->request_number.'/reschedule', ['preferred_date' => '2026-12-10', 'time_window' => 'morning'])
+            ->post('/bookings/'.$booking->request_number.'/reschedule', ['preferred_date' => '2026-12-10', 'preferred_start_time' => '09:15'])
             ->assertSessionHasErrors(['reschedule' => 'Your booking is already scheduled for that date and time.']);
     }
 
@@ -319,5 +319,40 @@ class CustomerBookingsPageTest extends TestCase
         $this->get('/bookings/'.$booking->request_number.'/invoice')
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf');
+    }
+
+    // Pro step wording
+
+    public function test_detail_does_not_say_a_pro_is_assigned_before_one_accepts(): void
+    {
+        $direct = $this->booking(ServiceRequestStatus::Submitted, ['request_type' => 'direct', 'target_provider_id' => $this->provider->id]);
+        $broadcast = $this->booking(ServiceRequestStatus::Submitted);
+
+        $this->actingAs($this->customer)->get('/bookings/'.$direct->request_number)
+            ->assertOk()
+            ->assertSeeInOrder(['Deposit paid', 'Waiting for your pro', 'Requested pro', 'FlowRight Plumbing'])
+            ->assertDontSee('Pro assigned')->assertDontSee('Technician assigned');
+
+        $this->get('/bookings/'.$broadcast->request_number)
+            ->assertOk()
+            ->assertSeeInOrder(['Deposit paid', 'Finding a pro'])
+            ->assertDontSee('Pro assigned')->assertDontSee('Requested pro');
+    }
+
+    public function test_detail_says_accepted_until_a_technician_is_assigned(): void
+    {
+        $booking = $this->booking(ServiceRequestStatus::Awarded, ['request_type' => 'direct', 'target_provider_id' => $this->provider->id]);
+
+        $this->actingAs($this->customer)->get('/bookings/'.$booking->request_number)
+            ->assertOk()
+            ->assertSeeInOrder(['Deposit paid', 'Pro accepted', 'Your pro', 'FlowRight Plumbing'])
+            ->assertDontSee('Pro assigned')->assertDontSee('Technician assigned');
+
+        $this->assign($booking);
+        $booking->update(['status' => ServiceRequestStatus::Assigned]);
+
+        $this->get('/bookings/'.$booking->request_number)
+            ->assertSeeInOrder(['Deposit paid', 'Technician assigned', 'Your pro', 'Aisha Khan'])
+            ->assertDontSee('Pro accepted');
     }
 }

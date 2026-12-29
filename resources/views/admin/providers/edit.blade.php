@@ -2,6 +2,10 @@
 
 @section('title', 'Edit Service Provider')
 
+@php
+    $isIndividual = $providerProfile->isIndividual();
+@endphp
+
 @section('content')
 <style>
     .pac-container {
@@ -40,7 +44,9 @@
     <!-- Header -->
     <div class="flex items-center justify-between">
         <div>
-            <h2 class="text-xl font-bold text-white tracking-tight">Edit Service Provider</h2>
+            <h2 class="text-xl font-bold text-white tracking-tight">Edit Service Provider
+                <span class="ml-2 align-middle px-2.5 py-1 rounded-full text-[10px] font-bold uppercase {{ $isIndividual ? 'bg-sky-500/10 border border-sky-500/30 text-sky-400' : 'bg-slate-700/40 border border-slate-600 text-slate-300' }}">{{ $providerProfile->provider_type?->label() ?? 'Company' }}</span>
+            </h2>
             <p class="text-xs text-slate-400 mt-1">Update profile information, contact details, and offered service categories for {{ $providerProfile->company_name }}.</p>
         </div>
         <a href="{{ route('admin.providers.index') }}" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold border border-slate-700 transition">
@@ -51,7 +57,7 @@
     <!-- Form Panel -->
     <div class="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-6 md:p-8 backdrop-blur-xl space-y-6">
         @if ($errors->any())
-            <div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1">
+            <div data-error-summary class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-1">
                 @foreach ($errors->all() as $error)
                     <div>• {{ $error }}</div>
                 @endforeach
@@ -64,8 +70,9 @@
 
             <!-- Section 1: Company Information -->
             <div class="space-y-4">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">1. Company & Business Details</h3>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">1. {{ $isIndividual ? 'Location & Service Area' : 'Company & Business Details' }}</h3>
 
+                @unless ($isIndividual)
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label for="company_name" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Company Name *</label>
@@ -79,6 +86,8 @@
                                class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
                     </div>
                 </div>
+
+                @endunless
 
                 <!-- Google Places Autocomplete Address Field -->
                 <div>
@@ -114,18 +123,21 @@
 
             <!-- Section 2: Contact Person & User Credentials -->
             <div class="space-y-4 pt-2">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">2. Contact Person & Account Access</h3>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 border-b border-slate-800 pb-2">2. {{ $isIndividual ? 'Pro & Account Access' : 'Contact Person & Account Access' }}</h3>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                        <label for="name" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Contact Name *</label>
+                        <label for="name" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">{{ $isIndividual ? 'Full Name *' : 'Contact Name *' }}</label>
                         <input type="text" id="name" name="name" value="{{ old('name', $providerProfile->user->name) }}" required 
                                class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
+                        @if ($isIndividual)
+                            <p class="mt-1 text-[11px] text-slate-500">Customers see this name.</p>
+                        @endif
                     </div>
 
                     <div>
-                        <label for="phone" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Phone Number</label>
-                        <input type="text" id="phone" name="phone" value="{{ old('phone', $providerProfile->user->phone) }}" 
+                        <label for="phone" class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">Phone Number{{ $isIndividual ? ' *' : '' }}</label>
+                        <input type="text" id="phone" name="phone" value="{{ old('phone', $providerProfile->user->phone) }}" @required($isIndividual) 
                                class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-amber-400 transition">
                     </div>
                 </div>
@@ -355,6 +367,7 @@
         function setCoordinates(lat, lng) {
             latInput.value = parseFloat(lat);
             lngInput.value = parseFloat(lng);
+            [latInput, lngInput].forEach((input) => input.dispatchEvent(new Event('change', { bubbles: true })));
         }
 
         document.addEventListener('click', function(e) {

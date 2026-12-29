@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Customer;
 use App\Http\Controllers\Controller;
 use App\Models\ServiceCategory;
 use App\Services\CustomerCatalog;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -34,6 +35,18 @@ class CustomerServiceController extends Controller
             'servicesTotal' => $categories->sum(fn (ServiceCategory $category): int => $category->subcategories->count()),
             'results' => $search === '' ? null : $this->catalog->search($categories, $search),
         ]);
+    }
+
+    /**
+     * Matches shown under the home page search field while the visitor types.
+     */
+    public function suggestions(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        return response()->json(['suggestions' => $this->catalog->suggest($validated['q'] ?? '')]);
     }
 
     /**

@@ -42,7 +42,7 @@ class CustomerBookingFlowTest extends TestCase
         Notification::fake();
         config(['app.display_timezone' => 'America/Chicago', 'services.payments.driver' => 'fake', 'services.stripe.secret' => null]);
         $this->app->forgetInstance(StripeGateway::class);
-        // Mid-morning Chicago time, so today's afternoon and evening windows are still open.
+        // Mid-morning Chicago time, so later times today are still open.
         Carbon::setTestNow(Carbon::parse('2026-12-02 10:00', 'America/Chicago'));
 
         $this->customer = User::factory()->create(['name' => 'Priya Sharma']);
@@ -71,7 +71,7 @@ class CustomerBookingFlowTest extends TestCase
             'priority' => 'high',
             'address_id' => $this->address->id,
             'preferred_date' => '2026-12-03',
-            'time_window' => 'afternoon',
+            'preferred_start_time' => '14:30',
             'request_type' => 'broadcast',
             'timezone' => 'America/Chicago',
         ];
@@ -101,23 +101,30 @@ class CustomerBookingFlowTest extends TestCase
             ->assertSee('Apt 3B, 24 Maple Ave, Springfield')
             ->assertSee('Near Opposite the park')
             ->assertDontSee('Someone else’s office')
-            ->assertSee('Today')
+            ->assertSee('name="preferred_date"', false)
+            ->assertSee('name="preferred_start_time"', false)
             ->assertSee('Continue to payment');
     }
 
-    public function test_guest_sees_the_form_and_is_told_they_will_log_in_to_continue(): void
+    public function test_only_signed_in_customers_can_open_the_form(): void
     {
         $this->get('/book/plumbing')
-            ->assertOk()
-            ->assertSee('You\'ll choose or add your address after you log in.', false)
-            ->assertSee('Log in to continue');
+            ->assertRedirect('/login?intent=booking')
+            ->assertSessionHas('url.intended', route('customer.booking.create', 'plumbing'));
+
+        $this->actingAs(User::factory()->create(['role' => UserRole::Provider]))
+            ->get('/book/plumbing')->assertRedirect('/login?intent=booking');
+
+        $this->customer->update(['is_active' => false]);
+        $this->actingAs($this->customer)->get('/book/plumbing')->assertRedirect('/login');
+        $this->assertGuest();
     }
 
     public function test_unknown_or_inactive_services_are_not_found(): void
     {
         $this->service->update(['is_active' => false]);
 
-        $this->get('/book/plumbing')->assertNotFound();
+        $this->actingAs($this->customer)->get('/book/plumbing')->assertNotFound();
         $this->get('/book/nope')->assertNotFound();
         // A category is not a bookable service.
         $this->get('/book/interior-repairs')->assertNotFound();
@@ -143,8 +150,8 @@ class CustomerBookingFlowTest extends TestCase
         $this->assertSame('Apt 3B, 24 Maple Ave, Springfield', $request->address_line);
         $this->assertEqualsWithDelta(39.78, (float) $request->latitude, 0.0001);
         $this->assertSame('2026-12-03', $request->preferred_date->toDateString());
-        $this->assertStringStartsWith('12:00', $request->preferred_start_time);
-        $this->assertStringStartsWith('16:00', $request->preferred_end_time);
+        $this->assertStringStartsWith('14:30', $request->preferred_start_time);
+        $this->assertNull($request->preferred_end_time);
         $this->assertSame('high', $request->priority);
         $this->assertSame('America/Chicago', $request->timezone);
         $this->assertEquals(250, $request->deposit_amount);
@@ -194,25 +201,29 @@ class CustomerBookingFlowTest extends TestCase
         $this->assertDatabaseCount('service_requests', 0);
     }
 
-    public function test_past_dates_and_windows_that_already_ended_are_rejected(): void
+    public function test_past_dates_and_times_are_rejected(): void
     {
         $this->actingAs($this->customer)->post('/book/plumbing', $this->bookingInput(['preferred_date' => '2026-12-01']))
             ->assertSessionHasErrors('preferred_date');
 
-        // It is 10 AM in Chicago: this morning's 8 AM – 12 PM window has not ended yet...
-        $this->post('/book/plumbing', $this->bookingInput(['preferred_date' => '2026-12-02', 'time_window' => 'morning']))
-            ->assertSessionHasNoErrors();
+        // It is 10 AM in Chicago.
+        $this->post('/book/plumbing', $this->bookingInput(['preferred_date' => '2026-12-02', 'preferred_start_time' => '09:59']))
+            ->assertSessionHasErrors(['preferred_start_time' => 'That time has already passed today. Choose a later time or another day.']);
+        $this->post('/book/plumbing', $this->bookingInput(['preferred_start_time' => 'morning']))
+            ->assertSessionHasErrors('preferred_start_time');
+        $this->assertDatabaseCount('service_requests', 0);
 
-        // ...but at 1 PM it has.
-        Carbon::setTestNow(Carbon::parse('2026-12-02 13:00', 'America/Chicago'));
-        $this->post('/book/plumbing', $this->bookingInput(['preferred_date' => '2026-12-02', 'time_window' => 'morning']))
-            ->assertSessionHasErrors(['time_window' => 'That time has already passed today. Choose a later time or another day.']);
+        $this->post('/book/plumbing', $this->bookingInput(['preferred_date' => '2026-12-02', 'preferred_start_time' => '10:15']))
+            ->assertSessionHasNoErrors();
     }
 
-    public function test_bookings_more_than_two_weeks_ahead_are_rejected(): void
+    public function test_bookings_can_be_made_up_to_sixty_days_ahead_like_the_app(): void
     {
-        $this->actingAs($this->customer)->post('/book/plumbing', $this->bookingInput(['preferred_date' => '2026-12-20']))
-            ->assertSessionHasErrors(['preferred_date' => 'You can book up to two weeks ahead.']);
+        $this->actingAs($this->customer)->post('/book/plumbing', $this->bookingInput(['preferred_date' => '2027-01-31']))
+            ->assertSessionHasNoErrors();
+
+        $this->post('/book/plumbing', $this->bookingInput(['preferred_date' => '2027-02-01']))
+            ->assertSessionHasErrors(['preferred_date' => 'You can book up to 60 days ahead.']);
     }
 
     public function test_at_most_five_photos(): void
@@ -329,7 +340,7 @@ class CustomerBookingFlowTest extends TestCase
             ->assertOk()
             ->assertSee('Pay your booking deposit')
             ->assertSee('Pay $250 deposit (test)')
-            ->assertSee('Thu, Dec 3 · 12 PM – 4 PM')
+            ->assertSee('Thu, Dec 3 · 2:30 PM')
             ->assertSee('Urgent');
 
         preg_match('/name="payment_intent_id" value="([^"]+)"/', $page->getContent(), $match);

@@ -154,6 +154,78 @@ const jsonHeaders = () => ({
 });
 
 /**
+ * Home page search field: matching categories and services appear while typing. Enter without a
+ * highlighted match still submits the form to the full results page.
+ */
+Alpine.data('serviceSearch', (url, initial = '') => ({
+    query: initial,
+    searched: '',
+    suggestions: [],
+    open: false,
+    active: -1,
+    timer: null,
+    request: 0,
+    onInput() {
+        clearTimeout(this.timer);
+        // Answers to earlier keystrokes are ignored.
+        this.request++;
+        this.active = -1;
+        if (!this.query.trim()) {
+            this.searched = '';
+            this.suggestions = [];
+            this.open = false;
+            return;
+        }
+        this.timer = setTimeout(() => this.search(), 200);
+    },
+    async search() {
+        const request = this.request;
+        const term = this.query.trim();
+        try {
+            const response = await fetch(url + '?q=' + encodeURIComponent(term), { headers: { Accept: 'application/json' } });
+            if (!response.ok) {
+                throw new Error();
+            }
+            const data = await response.json();
+            if (request !== this.request) {
+                return;
+            }
+            this.suggestions = data.suggestions;
+            this.searched = term;
+            this.open = true;
+        } catch {
+            if (request === this.request) {
+                this.open = false;
+            }
+        }
+    },
+    reopen() {
+        if (this.searched && this.searched === this.query.trim()) {
+            this.open = true;
+        }
+    },
+    onKeydown(event) {
+        if (!this.open) {
+            return;
+        }
+        const count = this.suggestions.length;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            this.open = false;
+        } else if (event.key === 'ArrowDown' && count) {
+            event.preventDefault();
+            this.active = (this.active + 1) % count;
+        } else if (event.key === 'ArrowUp' && count) {
+            event.preventDefault();
+            this.active = this.active <= 0 ? count - 1 : this.active - 1;
+        } else if (event.key === 'Enter' && this.active >= 0) {
+            event.preventDefault();
+            window.location.href = this.suggestions[this.active].href;
+        }
+    },
+}));
+
+/**
  * Loads the Google Maps JavaScript API once per page, only when a map is first opened.
  */
 let googleMapsLoader = null;
@@ -297,6 +369,11 @@ Alpine.data('addressSearch', (urls, mapConfig = null) => {
             this.latitude = latitude;
             this.longitude = longitude;
             this.movePin();
+            this.announce();
+        },
+        /** Picking a suggestion or a map point isn't typing, so tell the form its address changed. */
+        announce() {
+            this.$nextTick(() => this.$root.dispatchEvent(new Event('change', { bubbles: true })));
         },
         reset() {
             this.set('', '', '');
@@ -371,6 +448,7 @@ Alpine.data('addressSearch', (urls, mapConfig = null) => {
                 this.query = data.formatted_address;
                 this.latitude = latitude;
                 this.longitude = longitude;
+                this.announce();
             } catch {
                 if (request === pinRequest) {
                     this.address_line = '';
@@ -386,6 +464,115 @@ Alpine.data('addressSearch', (urls, mapConfig = null) => {
         },
     };
 });
+
+/**
+ * Date and time picker with quick presets, the same choices as the app's. "Today" and "already passed" follow
+ * the given timezone, or the visitor's own.
+ */
+Alpine.data('schedulePicker', (config) => ({
+    date: config.date || '',
+    time: config.time || '',
+    timePresets: ['09:00', '11:30', '14:00', '17:00'],
+    touched: false,
+    now: '',
+    clock: null,
+    init() {
+        this.tick();
+        this.clock = setInterval(() => this.tick(), 30000);
+        if (!this.date) {
+            this.date = this.today;
+        }
+        if (!this.time) {
+            this.suggestTime();
+        }
+        this.$watch('date', () => this.changed());
+        this.$watch('time', () => this.changed());
+        this.$watch('now', () => this.changed());
+        this.$nextTick(() => this.changed());
+    },
+    destroy() {
+        clearInterval(this.clock);
+    },
+    /** The current local minute as "2026-12-22 14:05". */
+    tick() {
+        this.now = new Intl.DateTimeFormat('sv-SE', {
+            timeZone: config.timezone || undefined, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+        }).format(new Date());
+    },
+    get today() {
+        return this.now.slice(0, 10);
+    },
+    get lastDay() {
+        return this.addDays(config.daysAhead);
+    },
+    get dayPresets() {
+        return [{ label: 'Today', value: this.today }, { label: 'Tomorrow', value: this.addDays(1) }];
+    },
+    addDays(days) {
+        const day = new Date(this.today + 'T00:00:00Z');
+        day.setUTCDate(day.getUTCDate() + days);
+        return day.toISOString().slice(0, 10);
+    },
+    isPast(time) {
+        return !!time && !!this.date && `${this.date} ${time}` < this.now;
+    },
+    /** The next preset still open today, else the next full hour, else tomorrow. */
+    suggestTime() {
+        if (this.date !== this.today) {
+            this.time = '11:30';
+            return;
+        }
+        const nextHour = Number(this.now.slice(11, 13)) + 1;
+        const open = this.timePresets.find((time) => !this.isPast(time));
+        if (!open && nextHour > 23) {
+            this.date = this.addDays(1);
+            this.time = '11:30';
+            return;
+        }
+        this.time = open ?? String(nextHour).padStart(2, '0') + ':00';
+    },
+    onDate() {
+        if (this.isPast(this.time)) {
+            this.suggestTime();
+        }
+    },
+    pickDate(date) {
+        this.date = date;
+        this.onDate();
+        this.announce(this.$refs.date);
+    },
+    pickTime(time) {
+        this.time = time;
+        this.announce(this.$refs.time);
+    },
+    /** Presets aren't typing, so tell the form the field changed (clears its error). */
+    announce(input) {
+        this.$nextTick(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+    },
+    changed() {
+        this.$refs.time.setCustomValidity(this.isPast(this.time) ? 'That time has already passed today. Choose a later time or another day.' : '');
+        this.$dispatch('schedule-changed', { date: this.dateLabel, time: this.time ? this.timeLabel(this.time) : 'Choose a time' });
+    },
+    get dateLabel() {
+        if (!this.date) {
+            return 'Choose a date';
+        }
+        const preset = this.dayPresets.find((day) => day.value === this.date);
+        const label = new Date(this.date + 'T00:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+        return preset ? `${preset.label}, ${label}` : label;
+    },
+    timeLabel(time) {
+        const [hour, minute] = time.split(':').map(Number);
+        return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+    },
+    openPicker(input) {
+        try {
+            input.showPicker();
+        } catch {
+            // Not supported here: the field can still be typed in.
+        }
+    },
+}));
 
 /**
  * Booking form: saved-address choice plus an "add address" dialog that saves without leaving the form,
@@ -452,6 +639,10 @@ Alpine.data('bookingAddresses', (config) => ({
     openDialog() {
         this.errors = {};
         this.$refs.addressDialog.showModal();
+    },
+    /** Editing a field in the dialog removes its error; the address search box has no name of its own. */
+    clearError(event) {
+        delete this.errors[event.target.name || 'address_line'];
     },
     async save(form) {
         this.saving = true;

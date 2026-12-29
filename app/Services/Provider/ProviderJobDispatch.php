@@ -117,14 +117,14 @@ class ProviderJobDispatch
     }
 
     /**
-     * Put a technician on the job as primary (the company's own, or a partner pro hired through an offer).
-     * A partner pro who is replaced is released from their offer (call-out fee if they had arrived).
+     * Put one of the provider's own technicians on the job as primary (hired partner pros only help).
+     * A partner pro who led the job under the earlier rules is released from their offer (call-out fee if they had arrived).
      */
-    public function placePrimary(User $provider, ServiceRequest $serviceRequest, User $technician, ?JobPartnerOffer $offer = null): JobAssignment
+    private function placePrimary(User $provider, ServiceRequest $serviceRequest, User $technician): JobAssignment
     {
         $technicianUserId = $technician->id;
 
-        $assignment = DB::transaction(function () use ($provider, $serviceRequest, $technicianUserId, $offer) {
+        $assignment = DB::transaction(function () use ($provider, $serviceRequest, $technicianUserId) {
             $current = JobAssignment::where('service_request_id', $serviceRequest->id)
                 ->where('provider_id', $provider->id)
                 ->primary()
@@ -149,11 +149,11 @@ class ProviderJobDispatch
                 ],
                 [
                     'technician_id' => $technicianUserId,
-                    'partner_offer_id' => $offer?->id,
+                    'partner_offer_id' => null,
                     'assigned_at' => now(),
-                    'accepted_at' => $offer ? now() : null,
+                    'accepted_at' => null,
                     'arrived_at' => null,
-                    'status' => $offer ? JobAssignmentStatus::Accepted : JobAssignmentStatus::Assigned,
+                    'status' => JobAssignmentStatus::Assigned,
                 ]
             );
 
@@ -168,38 +168,94 @@ class ProviderJobDispatch
             return $assignment;
         });
 
-        $bookingData = [
-            'type' => 'booking',
-            'booking_id' => $serviceRequest->request_number,
-            'screen' => 'booking_details',
-        ];
+        // Callers may wrap this in a transaction: tell people only once it is saved.
+        DB::afterCommit(function () use ($provider, $serviceRequest, $technician, $technicianUserId) {
+            $bookingData = [
+                'type' => 'booking',
+                'booking_id' => $serviceRequest->request_number,
+                'screen' => 'booking_details',
+            ];
 
-        $this->push->send(
-            userId: $serviceRequest->customer_id,
-            title: 'Technician Assigned',
-            body: 'A technician has been assigned to your service request.',
-            type: NotificationType::Booking->value,
-            data: $bookingData,
-            eventId: $serviceRequest->request_number.'_tech_assigned_cust_'.$technicianUserId.'_'.now()->timestamp
-        );
-
-        $this->email->sendRequestAcceptedOrAssignedToCustomer($serviceRequest, $provider, $technician);
-
-        // A provider who assigns the job to themselves, or a pro who just accepted it, needs no "new assignment" alert.
-        if ($technicianUserId !== $provider->id && ! $offer) {
             $this->push->send(
-                userId: $technicianUserId,
-                title: 'New Job Assignment',
-                body: 'You have been assigned to a new service request.',
+                userId: $serviceRequest->customer_id,
+                title: 'Technician Assigned',
+                body: 'A technician has been assigned to your service request.',
                 type: NotificationType::Booking->value,
                 data: $bookingData,
-                eventId: $serviceRequest->request_number.'_tech_assigned_tech_'.$technicianUserId.'_'.now()->timestamp
+                eventId: $serviceRequest->request_number.'_tech_assigned_cust_'.$technicianUserId.'_'.now()->timestamp
             );
 
-            $this->email->sendTechnicianAssignedToTechnician($serviceRequest, $technician, $provider);
-        }
+            $this->email->sendRequestAcceptedOrAssignedToCustomer($serviceRequest, $provider, $technician);
+
+            // A provider who assigns the job to themselves needs no "new assignment" alert.
+            if ($technicianUserId !== $provider->id) {
+                $this->push->send(
+                    userId: $technicianUserId,
+                    title: 'New Job Assignment',
+                    body: 'You have been assigned to a new service request.',
+                    type: NotificationType::Booking->value,
+                    data: $bookingData,
+                    eventId: $serviceRequest->request_number.'_tech_assigned_tech_'.$technicianUserId.'_'.now()->timestamp
+                );
+
+                $this->email->sendTechnicianAssignedToTechnician($serviceRequest, $technician, $provider);
+            }
+        });
 
         return $assignment;
+    }
+
+    /**
+     * Set the provider's own technicians on a job in one go: one primary, the rest helpers.
+     *
+     * Only what changed is touched, so technicians who stay in the same role keep their check-in state. A primary
+     * who becomes a helper keeps theirs too. Helpers the provider could not pick here (partner pros, deactivated
+     * technicians) stay on the job until removed one by one. The current primary may stay even if they are one of those.
+     *
+     * @param  list<int>  $helperUserIds  the primary is ignored if listed here too
+     *
+     * @throws ProviderActionException
+     */
+    public function setCrew(User $provider, ServiceRequest $serviceRequest, int $primaryUserId, array $helperUserIds): void
+    {
+        DB::transaction(function () use ($provider, $serviceRequest, $primaryUserId, $helperUserIds) {
+            // Lock the booking so a double submit cannot add the same helper twice.
+            $serviceRequest = ServiceRequest::whereKey($serviceRequest->id)->lockForUpdate()->firstOrFail();
+
+            if (in_array($serviceRequest->status, [ServiceRequestStatus::Completed, ServiceRequestStatus::Cancelled], true)) {
+                throw new ProviderActionException('The crew cannot change on a closed job.');
+            }
+
+            $current = $this->requests->assignmentFor($provider, $serviceRequest);
+            $keepsPrimary = $current?->technician_id === $primaryUserId && $current->status !== JobAssignmentStatus::Declined;
+            $assignableIds = $this->technicians->assignable($provider)->pluck('user_id')->all();
+            $helperUserIds = array_values(array_diff(array_unique($helperUserIds), [$primaryUserId]));
+            $pickedIds = $keepsPrimary ? $helperUserIds : [$primaryUserId, ...$helperUserIds];
+
+            if (array_diff($pickedIds, $assignableIds) !== []) {
+                throw new ProviderActionException('Selected technician is inactive or does not belong to your organization.');
+            }
+
+            $currentHelperIds = $this->requests->crewFor($provider, $serviceRequest)->pluck('technician_id')->all();
+
+            foreach (array_intersect($currentHelperIds, $assignableIds) as $helperId) {
+                if ($helperId !== $primaryUserId && ! in_array($helperId, $helperUserIds, true)) {
+                    $this->removeHelper($provider, $serviceRequest, $helperId);
+                }
+            }
+
+            if (! $keepsPrimary) {
+                $this->assignTechnician($provider, $serviceRequest, $primaryUserId);
+            }
+
+            foreach (array_diff($helperUserIds, $currentHelperIds) as $helperId) {
+                $helper = $this->addHelper($provider, $serviceRequest, $helperId);
+
+                if ($helperId === $current?->technician_id && $current->status !== JobAssignmentStatus::Declined) {
+                    $helper->update($current->only(['status', 'accepted_at', 'arrived_at']));
+                }
+            }
+        });
     }
 
     /**
@@ -257,14 +313,14 @@ class ProviderJobDispatch
         ])->save();
 
         if ($technicianUserId !== $provider->id && ! $offer) {
-            $this->push->send(
+            DB::afterCommit(fn () => $this->push->send(
                 userId: $technicianUserId,
                 title: 'Added to a crew',
                 body: "You are helping on {$serviceRequest->request_number}. {$primary->technician?->name} leads the job.",
                 type: NotificationType::Booking->value,
                 data: ['type' => 'booking', 'booking_id' => $serviceRequest->request_number, 'screen' => 'booking_details'],
                 eventId: $serviceRequest->request_number.'_crew_added_'.$technicianUserId.'_'.now()->timestamp
-            );
+            ));
         }
 
         return $helper;
@@ -296,14 +352,14 @@ class ProviderJobDispatch
         $helper->update(['status' => JobAssignmentStatus::Declined]);
 
         if ($technicianUserId !== $provider->id) {
-            $this->push->send(
+            DB::afterCommit(fn () => $this->push->send(
                 userId: $technicianUserId,
                 title: 'Removed from a crew',
                 body: "You are no longer helping on {$serviceRequest->request_number}.",
                 type: NotificationType::Booking->value,
                 data: ['type' => 'booking', 'booking_id' => $serviceRequest->request_number],
                 eventId: $serviceRequest->request_number.'_crew_removed_'.$technicianUserId.'_'.now()->timestamp
-            );
+            ));
         }
     }
 

@@ -364,6 +364,7 @@ Rules:
 ```text
 both sign up on the web (/register/provider) or in the technician app (POST /api/v1/provider/register)
 both verify their email, then wait for admin approval (same commission: platform fee)
+an admin can also add either type (/admin/providers/create) with the same rules and documents; that account is verified and approved at once, and the admin may set its commission
 company documents: government-issued photo ID, general liability insurance certificate (COI), business registration / EIN proof
 individual documents: government-issued photo ID, a photo of the person
 documents are private (local disk); only admins open them, from the provider page
@@ -841,7 +842,8 @@ This rule is mandatory.
 job_assignments.is_primary: one primary per booking, any number of helpers (is_primary false)
 primary: leads the job, the only one who inspects, quotes and completes; the customer sees this technician
 helpers: same provider's technicians; see the job, accept, check in, post progress
-provider adds/removes helpers after a primary exists, until the job is completed or cancelled
+provider sets the crew in one step (tick technicians, mark one primary), until the job is completed or cancelled
+swapping the primary: the old primary becomes a helper if still ticked, otherwise comes off the job
 removing a helper = status declined; promoting a helper to primary deletes the helper row
 complete: helpers complete with the primary; cancel: the whole crew is declined
 single-technician reads (customer, invoices, tips, emails, location) always use the primary
@@ -850,10 +852,11 @@ single-technician reads (customer, invoices, tips, emails, location) always use 
 ## Partner jobs (implemented)
 
 ```text
-company offers a job to independent pros: fixed fee, call-out fee, role (lead or helper), expiry (1-72h)
-offers sent together share a slot; first pro to accept is assigned automatically; the rest are superseded
+company offers a job to independent pros: fixed fee, call-out fee, expiry (1-72h)
+pros are always helpers: the primary must be the company's own technician and assigned first
+offers sent together share a slot; first pro to accept joins the crew automatically; the rest are superseded
 the assignment stays under the company (provider_id = company, technician_id = pro, partner_offer_id set)
-customer pays Grab A Hand → company earning → ledger: pro +fee (+tip if lead), company −fee (−tip)
+customer pays Grab A Hand → company earning → ledger: pro +fee, company −fee (tips stay with the company)
 no second commission; balances follow the normal 7-day hold and payout flow
 pro taken off after arriving (replaced, removed, booking cancelled) → call-out fee instead of the fee
 booking completed or cancelled → open offers withdrawn

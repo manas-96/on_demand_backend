@@ -74,5 +74,6 @@
     </footer>
 
     @stack('scripts')
+    <x-clear-errors-on-input />
 </body>
 </html>
